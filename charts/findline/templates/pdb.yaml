@@ -1,0 +1,31 @@
+{{- if .Values.podDisruptionBudget.enabled }}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "findline.apiFullname" . | quote }}
+  labels:
+    {{- include "findline.apiLabels" . | nindent 4 }}
+spec:
+  {{- if not (kindIs "invalid" .Values.podDisruptionBudget.minAvailable) }}
+  minAvailable: {{ if kindIs "string" .Values.podDisruptionBudget.minAvailable }}{{ .Values.podDisruptionBudget.minAvailable | quote }}{{ else }}{{ int .Values.podDisruptionBudget.minAvailable }}{{ end }}
+  {{- else if not (kindIs "invalid" .Values.podDisruptionBudget.maxUnavailable) }}
+  maxUnavailable: {{ if kindIs "string" .Values.podDisruptionBudget.maxUnavailable }}{{ .Values.podDisruptionBudget.maxUnavailable | quote }}{{ else }}{{ int .Values.podDisruptionBudget.maxUnavailable }}{{ end }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "findline.apiSelectorLabels" . | nindent 6 }}
+{{- end }}
+{{- if and .Values.elasticsearch.enabled .Values.elasticsearch.podDisruptionBudget.enabled (ge (int .Values.elasticsearch.replicas) 3) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "findline.elasticsearchFullname" . | quote }}
+  labels:
+    {{- include "findline.elasticsearchLabels" . | nindent 4 }}
+spec:
+  maxUnavailable: {{ if kindIs "string" .Values.elasticsearch.podDisruptionBudget.maxUnavailable }}{{ .Values.elasticsearch.podDisruptionBudget.maxUnavailable | quote }}{{ else }}{{ int .Values.elasticsearch.podDisruptionBudget.maxUnavailable }}{{ end }}
+  selector:
+    matchLabels:
+      {{- include "findline.elasticsearchSelectorLabels" . | nindent 6 }}
+{{- end }}

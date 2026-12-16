@@ -1,0 +1,49 @@
+{{- if .Values.elasticsearch.enabled }}
+{{- $esScheme := ternary "https" "http" (and .Values.elasticsearch.security.enabled .Values.elasticsearch.security.httpTls.enabled) -}}
+{{- $esTransportPort := int (.Values.elasticsearch.service.transportPort | default 9300) -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "findline.elasticsearchFullname" . | quote }}
+  labels:
+    {{- include "findline.elasticsearchLabels" . | nindent 4 }}
+  {{- with .Values.elasticsearch.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: ClusterIP
+  ports:
+    - port: {{ .Values.elasticsearch.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+      appProtocol: {{ $esScheme }}
+  selector:
+    {{- include "findline.elasticsearchSelectorLabels" . | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "findline.elasticsearchHeadlessFullname" . | quote }}
+  labels:
+    {{- include "findline.elasticsearchLabels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  clusterIP: None
+  publishNotReadyAddresses: true
+  ports:
+    - port: {{ .Values.elasticsearch.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+      appProtocol: {{ $esScheme }}
+    {{- if include "findline.elasticsearchMultiNode" . }}
+    - port: {{ $esTransportPort }}
+      targetPort: transport
+      protocol: TCP
+      name: transport
+    {{- end }}
+  selector:
+    {{- include "findline.elasticsearchSelectorLabels" . | nindent 4 }}
+{{- end }}

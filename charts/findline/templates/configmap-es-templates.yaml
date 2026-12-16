@@ -1,0 +1,17 @@
+{{- if .Values.elasticsearch.bootstrapTemplates.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-templates" (include "findline.esBootstrapFullname" .) | trunc 63 | trimSuffix "-" | quote }}
+  labels:
+    {{- include "findline.esBootstrapLabels" . | nindent 4 }}
+data:
+  ilm_policy.json: |-
+{{ .Files.Get "files/elasticsearch/ilm_policy.json" | indent 4 }}
+  component_template_settings.json: |-
+{{ .Files.Get "files/elasticsearch/component_template_settings.json" | indent 4 }}
+  component_template_mappings.json: |-
+{{ .Files.Get "files/elasticsearch/component_template_mappings.json" | indent 4 }}
+  index_template.json: |-
+{{ .Files.Get "files/elasticsearch/index_template.json" | indent 4 }}
+{{- end }}

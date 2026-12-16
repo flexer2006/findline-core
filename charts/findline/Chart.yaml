@@ -1,0 +1,22 @@
+apiVersion: v2
+name: findline
+description: High-Assurance Audit and Operational-Event Search Engine Helm Chart (targets Kubernetes 1.31+)
+type: application
+version: 1.0.0
+appVersion: "1.0.0"
+kubeVersion: ">=1.31.0-0"
+icon: https://raw.githubusercontent.com/flexer2006/findline-core/main/docs/assets/findline-icon.svg
+annotations:
+  findline.internal/target-kubernetes: ">=1.31.0"
+keywords:
+  - search
+  - audit
+  - elasticsearch
+  - postgresql
+  - high-assurance
+home: https://github.com/flexer2006/findline-core
+sources:
+  - https://github.com/flexer2006/findline-core
+maintainers:
+  - name: Findline Team
+    email: findline-ops@findline.internal

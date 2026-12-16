@@ -1,0 +1,305 @@
+{{- include "findline.validateValues" . -}}
+{{- $esCaSecret := include "findline.esCaCertSecretName" . -}}
+{{- $esCaFile := include "findline.esCaCertFileName" . -}}
+{{- $pgTlsEnabled := (.Values.postgresql.tls).enabled | default false -}}
+{{- $pgTlsSecret := (.Values.postgresql.tls).existingSecret | default "" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "findline.apiFullname" . | quote }}
+  labels:
+    {{- include "findline.apiLabels" . | nindent 4 }}
+spec:
+  {{- if not .Values.autoscaling.enabled }}
+  replicas: {{ .Values.replicaCount }}
+  {{- end }}
+  revisionHistoryLimit: {{ if not (kindIs "invalid" .Values.revisionHistoryLimit) }}{{ int .Values.revisionHistoryLimit }}{{ else }}5{{ end }}
+  {{- with .Values.strategy }}
+  strategy:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "findline.apiSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      annotations:
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum | quote }}
+        {{- if not .Values.secrets.existingSecret }}
+        checksum/secret: {{ include (print $.Template.BasePath "/secret.yaml") . | sha256sum | quote }}
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      labels:
+        {{- include "findline.apiLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "findline.serviceAccountName" . | quote }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if .Values.priorityClassName }}
+      priorityClassName: {{ .Values.priorityClassName | quote }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- include "findline.renderPodSecurityContext" .Values.podSecurityContext | nindent 8 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml .Values.topologySpreadConstraints | nindent 8 }}
+      {{- else if or (gt (int .Values.replicaCount) 1) .Values.autoscaling.enabled }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "findline.apiSelectorLabels" . | nindent 14 }}
+      {{- end }}
+      {{- if .Values.elasticsearch.bootstrapTemplates.enabled }}
+      {{- $esRawUrls := include "findline.elasticsearchUrl" . }}
+      {{- $esCaFlag := "" }}
+      {{- if $esCaSecret }}
+      {{- $esCaFlag = printf " --cacert %q" (printf "/etc/findline/certs/es/%s" $esCaFile) }}
+      {{- end }}
+      initContainers:
+        - name: es-bootstrap
+          image: {{ include "findline.image" (dict "image" .Values.elasticsearch.image) | quote }}
+          imagePullPolicy: {{ .Values.elasticsearch.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          env:
+            - name: FINDLINE_ES_URLS
+              value: {{ $esRawUrls | quote }}
+            {{- if .Values.elasticsearch.security.enabled }}
+            - name: ELASTIC_USERNAME
+              value: {{ .Values.elasticsearch.security.username | quote }}
+            - name: ELASTIC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "findline.secretName" . | quote }}
+                  key: ELASTIC_PASSWORD
+            {{- end }}
+          command:
+            - sh
+            - -ec
+            - |
+              curl_es() {
+                BASE_URL="$1"
+                METHOD="$2"
+                PATH_PART="$3"
+                DATA_FILE="${4:-}"
+                if [ -n "${ELASTIC_PASSWORD:-}" ]; then
+                  AUTH=$(printf '%s:%s' "$ELASTIC_USERNAME" "$ELASTIC_PASSWORD" | base64 | tr -d '\n')
+                  if [ -n "$DATA_FILE" ]; then
+                    printf 'header = "Authorization: Basic %s"\n' "$AUTH" | curl -sfS -m 15{{ $esCaFlag }} -K - -X "$METHOD" -H "Content-Type: application/json" --data-binary "@${DATA_FILE}" "${BASE_URL}${PATH_PART}"
+                  else
+                    printf 'header = "Authorization: Basic %s"\n' "$AUTH" | curl -sfS -m 10{{ $esCaFlag }} -K - -X "$METHOD" "${BASE_URL}${PATH_PART}"
+                  fi
+                else
+                  if [ -n "$DATA_FILE" ]; then
+                    curl -sfS -m 15{{ $esCaFlag }} -X "$METHOD" -H "Content-Type: application/json" --data-binary "@${DATA_FILE}" "${BASE_URL}${PATH_PART}"
+                  else
+                    curl -sfS -m 10{{ $esCaFlag }} -X "$METHOD" "${BASE_URL}${PATH_PART}"
+                  fi
+                fi
+              }
+              OLD_IFS="$IFS"
+              set -f
+              IFS=","
+              set -- $FINDLINE_ES_URLS
+              IFS="$OLD_IFS"
+              set +f
+              ACTIVE_ES_URL=""
+              i=0
+              while [ -z "$ACTIVE_ES_URL" ]; do
+                for raw_url in "$@"; do
+                  CANDIDATE=$(printf '%s' "$raw_url" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s:/*$::')
+                  if [ -n "$CANDIDATE" ] && curl_es "$CANDIDATE" GET "/_cluster/health?wait_for_status=yellow&timeout=5s" >/dev/null 2>&1; then
+                    ACTIVE_ES_URL="$CANDIDATE"
+                    break
+                  fi
+                done
+                if [ -n "$ACTIVE_ES_URL" ]; then
+                  break
+                fi
+                i=$((i + 1))
+                if [ "$i" -ge 30 ]; then
+                  echo "Elasticsearch did not reach yellow/green health on any configured URL in time" >&2
+                  exit 1
+                fi
+                sleep 3
+              done
+              apply_artifact() {
+                ENDPOINT="$1"
+                FILE_PATH="$2"
+                RESP=$(curl_es "$ACTIVE_ES_URL" PUT "$ENDPOINT" "$FILE_PATH")
+                echo "$RESP" | grep -q '"acknowledged"[[:space:]]*:[[:space:]]*true' || {
+                  echo "Elasticsearch did not acknowledge ${ENDPOINT}: ${RESP}" >&2
+                  exit 1
+                }
+              }
+              apply_artifact "/_ilm/policy/findline_audit_ilm_policy" "/etc/findline/es-templates/ilm_policy.json"
+              apply_artifact "/_component_template/findline_events_settings_v1" "/etc/findline/es-templates/component_template_settings.json"
+              apply_artifact "/_component_template/findline_events_mappings_v1" "/etc/findline/es-templates/component_template_mappings.json"
+              apply_artifact "/_index_template/findline_events_template_v1" "/etc/findline/es-templates/index_template.json"
+          resources:
+            requests:
+              cpu: {{ .Values.elasticsearch.bootstrapTemplates.resources.requests.cpu | quote }}
+              memory: {{ .Values.elasticsearch.bootstrapTemplates.resources.requests.memory | quote }}
+            limits:
+              cpu: {{ .Values.elasticsearch.bootstrapTemplates.resources.limits.cpu | quote }}
+              memory: {{ .Values.elasticsearch.bootstrapTemplates.resources.limits.memory | quote }}
+          volumeMounts:
+            - name: es-templates
+              mountPath: /etc/findline/es-templates
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+            {{- if $esCaSecret }}
+            - name: es-ca-cert
+              mountPath: /etc/findline/certs/es
+              readOnly: true
+            {{- end }}
+      {{- end }}
+      containers:
+        - name: findline-api
+          image: {{ include "findline.image" (dict "image" .Values.image "defaultTag" .Chart.AppVersion) | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: {{ .Values.securityContext.allowPrivilegeEscalation }}
+            readOnlyRootFilesystem: {{ .Values.securityContext.readOnlyRootFilesystem }}
+            capabilities:
+              drop:
+                {{- toYaml .Values.securityContext.capabilities.drop | nindent 16 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.config.serverPort }}
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: {{ include "findline.fullname" . | quote }}
+          env:
+            {{- if .Values.env.GOMEMLIMIT }}
+            - name: GOMEMLIMIT
+              value: {{ .Values.env.GOMEMLIMIT | quote }}
+            {{- end }}
+            - name: GOGC
+              value: {{ .Values.env.GOGC | quote }}
+            - name: FINDLINE_PG_DSN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "findline.secretName" . | quote }}
+                  key: FINDLINE_PG_DSN
+            {{- if .Values.elasticsearch.security.enabled }}
+            - name: FINDLINE_ES_USERNAME
+              value: {{ .Values.elasticsearch.security.username | quote }}
+            - name: FINDLINE_ES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "findline.secretName" . | quote }}
+                  key: ELASTIC_PASSWORD
+            {{- end }}
+            {{- if $esCaSecret }}
+            - name: FINDLINE_ES_CA_CERT_FILE
+              value: {{ printf "/etc/findline/certs/es/%s" $esCaFile | quote }}
+            {{- end }}
+            - name: FINDLINE_CURSOR_HMAC_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "findline.secretName" . | quote }}
+                  key: FINDLINE_CURSOR_HMAC_SECRET
+          {{- if gt (int .Values.lifecycle.preStopSleepSeconds) 0 }}
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ int .Values.lifecycle.preStopSleepSeconds }}
+          {{- end }}
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.probes.liveness.path | quote }}
+              port: {{ include "findline.renderPort" .Values.probes.liveness.port }}
+            initialDelaySeconds: {{ .Values.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.probes.readiness.path | quote }}
+              port: {{ include "findline.renderPort" .Values.probes.readiness.port }}
+            initialDelaySeconds: {{ .Values.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          startupProbe:
+            httpGet:
+              path: {{ .Values.probes.startup.path | quote }}
+              port: {{ include "findline.renderPort" .Values.probes.startup.port }}
+            initialDelaySeconds: {{ .Values.probes.startup.initialDelaySeconds }}
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.probes.startup.timeoutSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+          resources:
+            requests:
+              cpu: {{ .Values.resources.requests.cpu | quote }}
+              memory: {{ .Values.resources.requests.memory | quote }}
+            limits:
+              cpu: {{ .Values.resources.limits.cpu | quote }}
+              memory: {{ .Values.resources.limits.memory | quote }}
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if $esCaSecret }}
+            - name: es-ca-cert
+              mountPath: /etc/findline/certs/es
+              readOnly: true
+            {{- end }}
+            {{- if and $pgTlsEnabled $pgTlsSecret }}
+            - name: pg-ca-cert
+              mountPath: /etc/findline/certs/pg
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ (.Values.tmpVolume).sizeLimit | default "64Mi" }}
+        {{- if .Values.elasticsearch.bootstrapTemplates.enabled }}
+        - name: es-templates
+          configMap:
+            name: {{ printf "%s-templates" (include "findline.esBootstrapFullname" .) | trunc 63 | trimSuffix "-" | quote }}
+            defaultMode: 292
+        {{- end }}
+        {{- if $esCaSecret }}
+        - name: es-ca-cert
+          secret:
+            secretName: {{ $esCaSecret | quote }}
+            defaultMode: 288
+        {{- end }}
+        {{- if and $pgTlsEnabled $pgTlsSecret }}
+        - name: pg-ca-cert
+          secret:
+            secretName: {{ $pgTlsSecret | quote }}
+            defaultMode: 288
+        {{- end }}

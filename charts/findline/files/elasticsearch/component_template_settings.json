@@ -1,0 +1,172 @@
+{
+  "version": 2,
+  "template": {
+    "settings": {
+      "index": {
+        "lifecycle": {
+          "name": "findline_audit_ilm_policy"
+        },
+        "codec": "best_compression",
+        "refresh_interval": "1s",
+        "number_of_shards": 1,
+        "auto_expand_replicas": "0-1",
+        "unassigned": {
+          "node_left": {
+            "delayed_timeout": "5m"
+          }
+        },
+        "sort": {
+          "field": [
+            "logical_index_id",
+            "@timestamp"
+          ],
+          "order": [
+            "asc",
+            "desc"
+          ]
+        },
+        "translog": {
+          "durability": "request",
+          "flush_threshold_size": "256mb"
+        },
+        "mapping": {
+          "total_fields": {
+            "limit": 100
+          },
+          "depth": {
+            "limit": 5
+          },
+          "nested_fields": {
+            "limit": 0
+          }
+        },
+        "max_result_window": 10000,
+        "highlight": {
+          "max_analyzed_offset": 100000
+        },
+        "query": {
+          "default_field": [
+            "message",
+            "event_code",
+            "service"
+          ]
+        },
+        "search": {
+          "slowlog": {
+            "level": "info",
+            "threshold": {
+              "query": {
+                "warn": "2s",
+                "info": "1s",
+                "debug": "500ms"
+              },
+              "fetch": {
+                "warn": "1s",
+                "info": "500ms"
+              }
+            }
+          }
+        },
+        "indexing": {
+          "slowlog": {
+            "level": "info",
+            "threshold": {
+              "index": {
+                "warn": "5s",
+                "info": "2s"
+              }
+            }
+          }
+        },
+        "analysis": {
+          "char_filter": {
+            "ru_yo_normalizer": {
+              "type": "mapping",
+              "mappings": [
+                "ё => е",
+                "Ё => Е"
+              ]
+            }
+          },
+          "filter": {
+            "russian_stop": {
+              "type": "stop",
+              "stopwords": "_russian_"
+            },
+            "russian_stemmer": {
+              "type": "stemmer",
+              "language": "russian"
+            },
+            "english_possessive_stemmer": {
+              "type": "stemmer",
+              "language": "possessive_english"
+            },
+            "english_stop": {
+              "type": "stop",
+              "stopwords": "_english_"
+            },
+            "english_stemmer": {
+              "type": "stemmer",
+              "language": "english"
+            },
+            "code_delimiter": {
+              "type": "word_delimiter_graph",
+              "generate_word_parts": true,
+              "generate_number_parts": true,
+              "split_on_case_change": true,
+              "split_on_numerics": false,
+              "preserve_original": true
+            }
+          },
+          "analyzer": {
+            "findline_multilingual_analyzer": {
+              "type": "custom",
+              "char_filter": [
+                "ru_yo_normalizer"
+              ],
+              "tokenizer": "standard",
+              "filter": [
+                "lowercase"
+              ]
+            },
+            "findline_ru_analyzer": {
+              "type": "custom",
+              "char_filter": [
+                "ru_yo_normalizer"
+              ],
+              "tokenizer": "standard",
+              "filter": [
+                "lowercase",
+                "russian_stop",
+                "russian_stemmer"
+              ]
+            },
+            "findline_en_analyzer": {
+              "type": "custom",
+              "tokenizer": "standard",
+              "filter": [
+                "english_possessive_stemmer",
+                "lowercase",
+                "english_stop",
+                "english_stemmer"
+              ]
+            },
+            "code_analyzer": {
+              "type": "custom",
+              "tokenizer": "whitespace",
+              "filter": [
+                "code_delimiter",
+                "flatten_graph",
+                "lowercase"
+              ]
+            }
+          }
+        }
+      }
+    }
+  },
+  "_meta": {
+    "description": "Production index settings, ZSTD compression, index sorting, translog durability, slowlogs, and bilingual RU/EN analyzers for Findline audit events",
+    "version": "2.0.0"
+  }
+}

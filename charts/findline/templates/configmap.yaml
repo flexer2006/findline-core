@@ -1,0 +1,37 @@
+{{- include "findline.validateValues" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "findline.fullname" . | quote }}
+  labels:
+    {{- include "findline.labels" . | nindent 4 }}
+data:
+  FINDLINE_PORT: {{ printf "%d" (int64 .Values.config.serverPort) | quote }}
+  FINDLINE_LOG_LEVEL: {{ .Values.config.logLevel | default "info" | quote }}
+  FINDLINE_STARTUP_TIMEOUT: {{ .Values.config.startupTimeout | quote }}
+  FINDLINE_SHUTDOWN_TIMEOUT: {{ .Values.config.shutdownTimeout | quote }}
+  FINDLINE_READ_HEADER_TIMEOUT: {{ .Values.config.readHeaderTimeout | quote }}
+  FINDLINE_IDLE_TIMEOUT: {{ .Values.config.idleTimeout | quote }}
+  FINDLINE_READINESS_TIMEOUT: {{ .Values.config.readinessTimeout | quote }}
+  FINDLINE_PG_MAX_CONNS: {{ printf "%d" (int64 .Values.config.postgres.maxConns) | quote }}
+  FINDLINE_PG_MIN_CONNS: {{ printf "%d" (int64 .Values.config.postgres.minConns) | quote }}
+  FINDLINE_PG_MAX_CONN_LIFETIME: {{ .Values.config.postgres.maxConnLifetime | quote }}
+  FINDLINE_PG_MAX_CONN_IDLE_TIME: {{ .Values.config.postgres.maxConnIdleTime | quote }}
+  FINDLINE_PG_STATEMENT_TIMEOUT: {{ .Values.config.postgres.statementTimeout | quote }}
+  FINDLINE_PG_DIAL_TIMEOUT: {{ .Values.config.postgres.dialTimeout | quote }}
+  FINDLINE_ES_URL: {{ include "findline.elasticsearchUrl" . | quote }}
+  FINDLINE_ES_TIMEOUT: {{ .Values.config.elasticsearch.timeout | quote }}
+  FINDLINE_SUBJECT_HEADER: {{ .Values.config.security.subjectHeader | quote }}
+  FINDLINE_SEARCH_MAX_QUERY_LENGTH: {{ printf "%d" (int64 .Values.config.search.maxQueryLength) | quote }}
+  FINDLINE_SEARCH_DEFAULT_PAGE_SIZE: {{ printf "%d" (int64 .Values.config.search.defaultPageSize) | quote }}
+  FINDLINE_SEARCH_MAX_PAGE_SIZE: {{ printf "%d" (int64 .Values.config.search.maxPageSize) | quote }}
+  FINDLINE_SEARCH_MAX_FACET_BUCKETS: {{ printf "%d" (int64 .Values.config.search.maxFacetBuckets) | quote }}
+  FINDLINE_SEARCH_MAX_TIMELINE_BUCKETS: {{ printf "%d" (int64 .Values.config.search.maxTimelineBuckets) | quote }}
+  FINDLINE_SEARCH_QUERY_TIMEOUT: {{ .Values.config.search.queryTimeout | quote }}
+  FINDLINE_INGEST_MAX_BATCH_ITEMS: {{ printf "%d" (int64 .Values.config.ingest.maxBatchItems) | quote }}
+  FINDLINE_INGEST_MAX_BATCH_BYTES: {{ printf "%d" (int64 .Values.config.ingest.maxBatchBytes) | quote }}
+  FINDLINE_INGEST_MAX_MESSAGE_LENGTH: {{ printf "%d" (int64 .Values.config.ingest.maxMessageLength) | quote }}
+  FINDLINE_INGEST_MAX_PAYLOAD_PROPERTIES: {{ printf "%d" (int64 .Values.config.ingest.maxPayloadProperties) | quote }}
+  FINDLINE_INGEST_REQUEST_TIMEOUT: {{ .Values.config.ingest.requestTimeout | quote }}
+  FINDLINE_CURSOR_LIFETIME: {{ .Values.config.security.cursorLifetime | quote }}
+  FINDLINE_PIT_KEEPALIVE: {{ .Values.config.security.pitKeepAlive | quote }}
