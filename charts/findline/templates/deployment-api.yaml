@@ -1,7 +1,7 @@
-{{- include "findline.validateValues" . -}}
-{{- $esCaSecret := include "findline.esCaCertSecretName" . -}}
-{{- $esCaFile := include "findline.esCaCertFileName" . -}}
-{{- $pgTlsEnabled := (.Values.postgresql.tls).enabled | default false -}}
+{{- include "findline.validateValues" . }}
+{{- $esCaSecret := include "findline.esCaCertSecretName" . }}
+{{- $esCaFile := include "findline.esCaCertFileName" . }}
+{{- $pgTlsEnabled := (.Values.postgresql.tls).enabled | default false }}
 {{- $pgTlsSecret := (.Values.postgresql.tls).existingSecret | default "" -}}
 apiVersion: apps/v1
 kind: Deployment

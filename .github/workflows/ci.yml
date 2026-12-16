@@ -54,7 +54,7 @@ jobs:
           args: --timeout=5m
 
       - name: arch-lint
-        run: go run github.com/fe3dback/go-arch-lint@v1.19.3 check
+        run: go run github.com/fe3dback/go-arch-lint@v1.19.2 check
 
       - name: deadcode
         run: |

@@ -1,67 +1,43 @@
-openapi: "3.2.0"
-$self: https://findline.local/api/openapi.yaml
-jsonSchemaDialect: https://spec.openapis.org/oas/3.1/dialect/base
+openapi: "3.0.3"
 
 info:
   title: Findline Audit & Event Search API
   version: "1.0.0"
-  summary: High-assurance audit and operational-event ingest, search, and probe API.
   description: |
-    Findline is a high-assurance audit and operational-event search engine backed by
+    Findline is an audit and operational-event search engine backed by
     PostgreSQL (authoritative ACL grants) and Elasticsearch 9.5.2 (indexed event storage).
     Key operational guarantees:
     - **Fail-closed authorization**: Ingest, search, and PIT endpoints require `X-Findline-Subject-ID`,
       strip any incoming `X-Remote-*` headers, resolve grants/access from PostgreSQL, and enforce
       authorization terms in Elasticsearch `bool.filter` before search or aggregation execution.
-    - **Honest ingestion acknowledgement**: Ingest confirms Elasticsearch translog fsync
-      (`durability: translog_synced`) while clearly indicating asynchronous Near Real-Time
+    - **Ingestion durability**: Ingest confirms Elasticsearch translog fsync
+      (`durability: translog_synced`) while indicating asynchronous Near Real-Time
       search visibility (`search_visibility: pending_refresh_interval`).
     - **Strict schema enforcement**: Unknown event fields are rejected at ingest.
   license:
     name: Apache-2.0
-    identifier: Apache-2.0
 
 servers:
-  - name: local
-    url: http://127.0.0.1:10079
+  - url: http://127.0.0.1:10079
     description: Local development server
-  - name: cluster
-    url: http://findline-api.findline.svc.cluster.local:10079
+  - url: http://findline-api.findline.svc.cluster.local:10079
     description: In-cluster Kubernetes Service
 
 tags:
   - name: Operations
-    summary: Operational health and lifecycle endpoints
     description: Kubernetes-compatible liveness, startup, and readiness probe endpoints.
-    kind: nav
   - name: Probes
-    summary: Process and dependency health probes
     description: Decoupled `/healthz`, `/livez`, `/startupz`, and `/readyz` checks per INV-OPS-001.
-    parent: Operations
-    kind: nav
   - name: Ingest
-    summary: Audit event ingestion endpoints
     description: Single-event and batch ingestion endpoints backed by Elasticsearch translog durability.
-    kind: nav
   - name: Events
-    summary: Single and batch event submission
     description: Submit individual JSON events or NDJSON/JSON batches into `findline-events-*`.
-    parent: Ingest
-    kind: nav
   - name: Search
-    summary: Authorized event search and cursor lifecycle
     description: Fail-closed search, faceted aggregation, timeline histogram, and PIT cleanup endpoints.
-    kind: nav
   - name: Query
-    summary: Full-text, facet, and timeline search
     description: Execute PostgreSQL-authorized queries against Elasticsearch data streams.
-    parent: Search
-    kind: nav
   - name: Point-in-Time
-    summary: Point-in-Time (PIT) pagination lifecycle
     description: Release Elasticsearch PIT contexts and invalidate active pagination cursors.
-    parent: Search
-    kind: nav
 
 paths:
   /healthz:
@@ -453,45 +429,6 @@ components:
         type: string
         minLength: 1
 
-  mediaTypes:
-    EventNDJSON:
-      itemSchema:
-        $ref: "#/components/schemas/Event"
-      examples:
-        ndjsonBatch:
-          summary: Two canonical audit events serialized as NDJSON
-          dataValue:
-            - event_id: "018f7e4a-2c11-7d30-9f12-000000000001"
-              timestamp: "2026-11-17T12:00:00Z"
-              logical_index_id: "audit_auth"
-              tenant_id: "tenant_acme"
-              service: "auth-gateway"
-              severity: "WARN"
-              event_code: "AUTH.LOGIN_FAILED"
-              message: "Invalid password attempt for service account"
-              host: "auth-gw-01.prod.internal"
-              trace_id: "trace-9c12b4f8"
-              payload:
-                attempt_count: 3
-                source_ip: "10.20.30.40"
-                mfa_required: true
-            - event_id: "018f7e4a-2c11-7d30-9f12-000000000002"
-              timestamp: "2026-11-17T12:00:01.125Z"
-              logical_index_id: "audit_auth"
-              tenant_id: "tenant_acme"
-              service: "auth-gateway"
-              severity: "INFO"
-              event_code: "AUTH.LOGIN_SUCCEEDED"
-              message: "Вход пользователя выполнен успешно"
-              host: "auth-gw-01.prod.internal"
-              trace_id: "trace-9c12b4f9"
-              payload:
-                method: "mtls"
-                verified: true
-          serializedValue: |
-            {"event_id":"018f7e4a-2c11-7d30-9f12-000000000001","timestamp":"2026-11-17T12:00:00Z","logical_index_id":"audit_auth","tenant_id":"tenant_acme","service":"auth-gateway","severity":"WARN","event_code":"AUTH.LOGIN_FAILED","message":"Invalid password attempt for service account","host":"auth-gw-01.prod.internal","trace_id":"trace-9c12b4f8","payload":{"attempt_count":3,"source_ip":"10.20.30.40","mfa_required":true}}
-            {"event_id":"018f7e4a-2c11-7d30-9f12-000000000002","timestamp":"2026-11-17T12:00:01.125Z","logical_index_id":"audit_auth","tenant_id":"tenant_acme","service":"auth-gateway","severity":"INFO","event_code":"AUTH.LOGIN_SUCCEEDED","message":"Вход пользователя выполнен успешно","host":"auth-gw-01.prod.internal","trace_id":"trace-9c12b4f9","payload":{"method":"mtls","verified":true}}
-
   requestBodies:
     SingleEventRequest:
       required: true
@@ -503,7 +440,7 @@ components:
           examples:
             canonicalEvent:
               summary: Valid audit event
-              dataValue:
+              value:
                 event_id: "018f7e4a-2c11-7d30-9f12-000000000001"
                 timestamp: "2026-11-17T12:00:00Z"
                 logical_index_id: "audit_auth"
@@ -517,16 +454,31 @@ components:
                 payload:
                   attempt_count: 3
                   mfa_required: true
-              serializedValue: '{"event_id":"018f7e4a-2c11-7d30-9f12-000000000001","timestamp":"2026-11-17T12:00:00Z","logical_index_id":"audit_auth","tenant_id":"tenant_acme","service":"auth-gateway","severity":"WARN","event_code":"AUTH.LOGIN_FAILED","message":"Invalid password attempt for service account","host":"auth-gw-01.prod.internal","trace_id":"trace-9c12b4f8","payload":{"attempt_count":3,"mfa_required":true}}'
 
     BatchEventsRequest:
       required: true
       description: Batch of 1 to 5000 audit events (max 10 MiB total; max 1 MiB per NDJSON line).
       content:
         application/x-ndjson:
-          $ref: "#/components/mediaTypes/EventNDJSON"
+          schema:
+            type: string
+            description: Newline-delimited JSON (NDJSON) stream of Event objects.
+          examples:
+            ndjsonBatch:
+              summary: Two canonical audit events serialized as NDJSON
+              value: |
+                {"event_id":"018f7e4a-2c11-7d30-9f12-000000000001","timestamp":"2026-11-17T12:00:00Z","logical_index_id":"audit_auth","tenant_id":"tenant_acme","service":"auth-gateway","severity":"WARN","event_code":"AUTH.LOGIN_FAILED","message":"Invalid password attempt for service account","host":"auth-gw-01.prod.internal","trace_id":"trace-9c12b4f8","payload":{"attempt_count":3,"source_ip":"10.20.30.40","mfa_required":true}}
+                {"event_id":"018f7e4a-2c11-7d30-9f12-000000000002","timestamp":"2026-11-17T12:00:01.125Z","logical_index_id":"audit_auth","tenant_id":"tenant_acme","service":"auth-gateway","severity":"INFO","event_code":"AUTH.LOGIN_SUCCEEDED","message":"Вход пользователя выполнен успешно","host":"auth-gw-01.prod.internal","trace_id":"trace-9c12b4f9","payload":{"method":"mtls","verified":true}}
         application/ndjson:
-          $ref: "#/components/mediaTypes/EventNDJSON"
+          schema:
+            type: string
+            description: Newline-delimited JSON (NDJSON) stream of Event objects.
+          examples:
+            ndjsonBatch:
+              summary: Two canonical audit events serialized as NDJSON
+              value: |
+                {"event_id":"018f7e4a-2c11-7d30-9f12-000000000001","timestamp":"2026-11-17T12:00:00Z","logical_index_id":"audit_auth","tenant_id":"tenant_acme","service":"auth-gateway","severity":"WARN","event_code":"AUTH.LOGIN_FAILED","message":"Invalid password attempt for service account","host":"auth-gw-01.prod.internal","trace_id":"trace-9c12b4f8","payload":{"attempt_count":3,"source_ip":"10.20.30.40","mfa_required":true}}
+                {"event_id":"018f7e4a-2c11-7d30-9f12-000000000002","timestamp":"2026-11-17T12:00:01.125Z","logical_index_id":"audit_auth","tenant_id":"tenant_acme","service":"auth-gateway","severity":"INFO","event_code":"AUTH.LOGIN_SUCCEEDED","message":"Вход пользователя выполнен успешно","host":"auth-gw-01.prod.internal","trace_id":"trace-9c12b4f9","payload":{"method":"mtls","verified":true}}
         application/json:
           schema:
             type: array
@@ -545,7 +497,7 @@ components:
           examples:
             filteredSearch:
               summary: Bilingual search with severity filter, facets, and timeline
-              dataValue:
+              value:
                 query: "login failed"
                 query_mode: "standard"
                 filters:
@@ -562,11 +514,9 @@ components:
                   size: 25
                 highlight: true
                 suggestions: false
-              serializedValue: '{"query":"login failed","query_mode":"standard","filters":{"severity":["WARN","ERROR","CRITICAL"],"logical_index_id":"audit_auth","time_range":{"from":"2026-11-17T00:00:00Z","to":"2026-11-17T12:00:00Z"}},"facets":["service","severity"],"timeline":{"interval":"15m","time_zone":"UTC"},"pagination":{"size":25},"highlight":true,"suggestions":false}'
 
   responses:
     ProbeOKResponse:
-      summary: Process is alive
       description: Returned by `/healthz` and `/livez` when the HTTP server process is responsive.
       content:
         application/json:
@@ -575,13 +525,11 @@ components:
           examples:
             ok:
               summary: Healthy process response
-              dataValue:
+              value:
                 status: "ok"
                 timestamp: "2026-11-17T12:00:00.123456Z"
-              serializedValue: '{"status":"ok","timestamp":"2026-11-17T12:00:00.123456Z"}'
 
     StartupOKResponse:
-      summary: Process startup completed
       description: Returned by `/startupz` once HTTP routing is ready.
       content:
         application/json:
@@ -590,13 +538,11 @@ components:
           examples:
             started:
               summary: Started process response
-              dataValue:
+              value:
                 status: "started"
                 timestamp: "2026-11-17T12:00:00.123456Z"
-              serializedValue: '{"status":"started","timestamp":"2026-11-17T12:00:00.123456Z"}'
 
     StartupUnavailableResponse:
-      summary: Process startup in progress
       description: "Returned by `/startupz` while the application is still initializing (`status: \"starting\"`)."
       content:
         application/json:
@@ -605,13 +551,11 @@ components:
           examples:
             starting:
               summary: Starting process response
-              dataValue:
+              value:
                 status: "starting"
                 timestamp: "2026-11-17T12:00:00.123456Z"
-              serializedValue: '{"status":"starting","timestamp":"2026-11-17T12:00:00.123456Z"}'
 
     ReadyOKResponse:
-      summary: All dependencies ready
       description: PostgreSQL and Elasticsearch both responded within `readiness_timeout`.
       content:
         application/json:
@@ -620,16 +564,14 @@ components:
           examples:
             ready:
               summary: Ready response
-              dataValue:
+              value:
                 status: "ready"
                 timestamp: "2026-11-17T12:00:00.123456Z"
                 details:
                   postgres: "ok"
                   elasticsearch: "ok"
-              serializedValue: '{"status":"ready","timestamp":"2026-11-17T12:00:00.123456Z","details":{"postgres":"ok","elasticsearch":"ok"}}'
 
     ReadyUnavailableResponse:
-      summary: One or more dependencies unavailable
       description: PostgreSQL or Elasticsearch failed readiness ping; pod should be removed from service endpoints without restarting.
       content:
         application/json:
@@ -638,16 +580,14 @@ components:
           examples:
             notReady:
               summary: Not ready response
-              dataValue:
+              value:
                 status: "not_ready"
                 timestamp: "2026-11-17T12:00:00.123456Z"
                 details:
                   postgres: "ok"
                   elasticsearch: "dial tcp 127.0.0.1:9200: connect: connection refused"
-              serializedValue: '{"status":"not_ready","timestamp":"2026-11-17T12:00:00.123456Z","details":{"postgres":"ok","elasticsearch":"dial tcp 127.0.0.1:9200: connect: connection refused"}}'
 
     SingleIngestCreated:
-      summary: Event fsynced to Elasticsearch translog
       description: "Event accepted and persisted to primary shard translog (`durability: translog_synced`). Search visibility occurs asynchronously on the next refresh interval."
       content:
         application/json:
@@ -655,7 +595,6 @@ components:
             $ref: "#/components/schemas/SingleIngestResult"
 
     SingleIngestConflict:
-      summary: Duplicate event_id rejected
       description: Elasticsearch returned 409 Conflict because an event with the same `_id` already exists in the data stream.
       content:
         application/json:
@@ -663,7 +602,6 @@ components:
             $ref: "#/components/schemas/SingleIngestResult"
 
     BatchIngestOK:
-      summary: Batch processed with per-item statuses
       description: Returns batch summary and per-item outcomes (`created`, `deduplicated`, or `rejected`).
       content:
         application/json:
@@ -671,7 +609,6 @@ components:
             $ref: "#/components/schemas/BatchIngestResult"
 
     IngestBadRequest:
-      summary: Schema validation, empty batch, or malformed body error
       description: Raised for `SCHEMA_VALIDATION_ERROR`, `EMPTY_BATCH`, or `MALFORMED_REQUEST_BODY`.
       content:
         application/json:
@@ -679,7 +616,6 @@ components:
             $ref: "#/components/schemas/IngestErrorResponse"
 
     IngestPayloadTooLarge:
-      summary: Batch size or item count limit exceeded
       description: Raised for `BATCH_SIZE_LIMIT_EXCEEDED` (`max_bytes`) or `BATCH_COUNT_EXCEEDED` (`max_items`).
       content:
         application/json:
@@ -687,7 +623,6 @@ components:
             $ref: "#/components/schemas/IngestErrorResponse"
 
     IngestUnsupportedMediaType:
-      summary: Unsupported Content-Type header
       description: Raised with `UNSUPPORTED_MEDIA_TYPE` and the list of `supported` media types (`application/json` for `/events`; `application/x-ndjson`, `application/ndjson`, `application/json` for `/events/batch`).
       content:
         application/json:
@@ -695,7 +630,6 @@ components:
             $ref: "#/components/schemas/IngestErrorResponse"
 
     IngestInvalidOwnership:
-      summary: Invalid tenant and logical index ownership
       description: Raised (`INVALID_LOGICAL_INDEX_OWNERSHIP`) when `logical_index_id` does not belong to `tenant_id`.
       content:
         application/json:
@@ -703,7 +637,6 @@ components:
             $ref: "#/components/schemas/IngestErrorResponse"
 
     IngestBackpressure:
-      summary: Indexing backpressure active
       description: Elasticsearch rejected writes with 429; caller should retry after `retry_after_ms`.
       content:
         application/json:
@@ -711,7 +644,6 @@ components:
             $ref: "#/components/schemas/IngestErrorResponse"
 
     IngestInternalError:
-      summary: Internal ingest error
       description: Unexpected server error during event ingestion (`INTERNAL_SERVER_ERROR`).
       content:
         application/json:
@@ -719,7 +651,6 @@ components:
             $ref: "#/components/schemas/IngestErrorResponse"
 
     IngestServiceUnavailable:
-      summary: Storage dependency unavailable
       description: PostgreSQL or Elasticsearch is unavailable (`SERVICE_UNAVAILABLE`).
       content:
         application/json:
@@ -727,7 +658,6 @@ components:
             $ref: "#/components/schemas/IngestErrorResponse"
 
     SearchOK:
-      summary: Authorized search results
       description: Matching event hits, total count, optional facets, timeline, suggestions, and pagination cursor.
       content:
         application/json:
@@ -735,7 +665,6 @@ components:
             $ref: "#/components/schemas/SearchResponse"
 
     ClosePITOK:
-      summary: PIT release status
       description: Indicates whether the PIT context was closed or had already been released/expired.
       content:
         application/json:
@@ -743,7 +672,6 @@ components:
             $ref: "#/components/schemas/ClosePITResponse"
 
     ApiBadRequest:
-      summary: Invalid query or PIT parameter
       description: Raised for `INVALID_QUERY_PARAMETER`, `INVALID_TIMELINE_INTERVAL`, or `MALFORMED_REQUEST_BODY`.
       content:
         application/json:
@@ -751,7 +679,6 @@ components:
             $ref: "#/components/schemas/ApiErrorResponse"
 
     ApiUnauthorized:
-      summary: Missing or empty subject identity header
       description: Raised (`MISSING_SUBJECT_IDENTITY`) when `X-Findline-Subject-ID` is missing or whitespace-only.
       content:
         application/json:
@@ -759,7 +686,6 @@ components:
             $ref: "#/components/schemas/ApiErrorResponse"
 
     ApiForbidden:
-      summary: Access denied or cursor authorization failure
       description: Raised for `FORBIDDEN`, `ACCESS_DENIED`, `CURSOR_SIGNATURE_INVALID`, `CROSS_USER_CURSOR_REPLAY`, or `AUTHORIZATION_REVOKED_MID_SESSION`.
       content:
         application/json:
@@ -767,7 +693,6 @@ components:
             $ref: "#/components/schemas/ApiErrorResponse"
 
     ApiMethodNotAllowed:
-      summary: HTTP method not allowed
       description: Raised (`METHOD_NOT_ALLOWED`) when an unsupported HTTP method is invoked on the endpoint.
       content:
         application/json:
@@ -775,7 +700,6 @@ components:
             $ref: "#/components/schemas/ApiErrorResponse"
 
     ApiQueryTimeout:
-      summary: Search query timed out
       description: Raised (`QUERY_TIMEOUT`) when query execution exceeds `search_limits.query_timeout`.
       content:
         application/json:
@@ -783,7 +707,6 @@ components:
             $ref: "#/components/schemas/ApiErrorResponse"
 
     ApiCursorExpired:
-      summary: Pagination cursor expired
       description: Raised (`CURSOR_EXPIRED`) when `cursor_token` exceeds `security.cursor_lifetime` or PIT expired.
       content:
         application/json:
@@ -791,7 +714,6 @@ components:
             $ref: "#/components/schemas/ApiErrorResponse"
 
     ApiPayloadTooLarge:
-      summary: Request payload exceeds maximum permitted size
       description: Raised (`PAYLOAD_TOO_LARGE`) when the request body exceeds endpoint size limits (1 MiB for `/search`, 64 KiB for `/search/pit`).
       content:
         application/json:
@@ -799,7 +721,6 @@ components:
             $ref: "#/components/schemas/ApiErrorResponse"
 
     ApiUnsupportedMediaType:
-      summary: Unsupported Content-Type header
       description: Raised (`UNSUPPORTED_MEDIA_TYPE`) when a non-empty `Content-Type` other than `application/json` is sent.
       content:
         application/json:
@@ -807,7 +728,6 @@ components:
             $ref: "#/components/schemas/ApiErrorResponse"
 
     ApiInvalidFilterSpec:
-      summary: Invalid filter specification
       description: Raised (`INVALID_FILTER_SPEC`) for malformed time ranges or invalid filter constraints.
       content:
         application/json:
@@ -815,7 +735,6 @@ components:
             $ref: "#/components/schemas/ApiErrorResponse"
 
     ApiBackpressure:
-      summary: Elasticsearch backpressure active
       description: Raised (`INDEXING_BACKPRESSURE`) when Elasticsearch returns HTTP 429 during search.
       content:
         application/json:
@@ -823,7 +742,6 @@ components:
             $ref: "#/components/schemas/ApiErrorResponse"
 
     ApiInternalError:
-      summary: Internal server error
       description: Raised (`INTERNAL_SERVER_ERROR` or `UNKNOWN_ERROR`) on unexpected server failures.
       content:
         application/json:
@@ -831,7 +749,6 @@ components:
             $ref: "#/components/schemas/ApiErrorResponse"
 
     ApiServiceUnavailable:
-      summary: Authoritative database or search engine unavailable
       description: Fail-closed response (`ACL_LOOKUP_FAILED` or `STORAGE_UNAVAILABLE`) with zero Elasticsearch calls on DB error.
       content:
         application/json:
@@ -966,10 +883,10 @@ components:
           maxProperties: 50
           description: Flat key-value map allowing scalar JSON values only (`string`, `number`, `boolean`). Nested objects, arrays, and `null` are rejected.
           additionalProperties:
-            type:
-              - string
-              - number
-              - boolean
+            oneOf:
+              - type: string
+              - type: number
+              - type: boolean
 
     SingleIngestResult:
       type: object
@@ -1287,10 +1204,10 @@ components:
         sort:
           type: array
           items:
-            type:
-              - string
-              - number
-              - boolean
+            oneOf:
+              - type: string
+              - type: number
+              - type: boolean
         event_code:
           type: string
         tenant_id:
@@ -1316,10 +1233,10 @@ components:
         payload:
           type: object
           additionalProperties:
-            type:
-              - string
-              - number
-              - boolean
+            oneOf:
+              - type: string
+              - type: number
+              - type: boolean
         highlights:
           type: object
           additionalProperties:
@@ -1384,10 +1301,10 @@ components:
         next_search_after:
           type: array
           items:
-            type:
-              - string
-              - number
-              - boolean
+            oneOf:
+              - type: string
+              - type: number
+              - type: boolean
         cursor_token:
           type: string
         pit_id:

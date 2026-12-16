@@ -261,6 +261,11 @@ func TestE2E_MidFlightGracefulShutdownDrain(t *testing.T) {
 		t.Fatal("timed out waiting for in-flight bulk request to reach ES")
 	}
 
+	shutdownEntered := make(chan struct{})
+	srv.RegisterOnShutdown(func() {
+		close(shutdownEntered)
+	})
+
 	shutdownErrCh := make(chan error, 1)
 	go func() {
 		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(t.Context()), 5*time.Second)
@@ -268,8 +273,13 @@ func TestE2E_MidFlightGracefulShutdownDrain(t *testing.T) {
 		shutdownErrCh <- srv.Shutdown(shutdownCtx)
 	}()
 
-	// Allow Shutdown to enter drain before releasing the in-flight ES call.
-	time.Sleep(50 * time.Millisecond)
+	// Wait until Shutdown enters drain (listener closed, onShutdown hooks invoked) before releasing ES.
+	select {
+	case <-shutdownEntered:
+	case <-time.After(3 * time.Second):
+		close(blockingES.release)
+		t.Fatal("timed out waiting for http.Server.Shutdown to enter drain")
+	}
 	close(blockingES.release)
 
 	select {

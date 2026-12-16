@@ -61,6 +61,7 @@ service:
   type: ClusterIP
   port: 10079
   targetPort: http
+  nodePort: null
   annotations: {}
 
 autoscaling:
@@ -68,7 +69,7 @@ autoscaling:
   minReplicas: 2
   maxReplicas: 10
   targetCPUUtilizationPercentage: 80
-  # targetMemoryUtilizationPercentage: 80
+  targetMemoryUtilizationPercentage: null
   behavior:
     scaleDown:
       stabilizationWindowSeconds: 300
@@ -289,7 +290,7 @@ elasticsearch:
   # For multi-node HA: set replicas: 3, discoveryType: "multi-node", and configure security.transportTls.
   replicas: 1
   discoveryType: "single-node"
-  # Leave empty to engage Elasticsearch 9.5.2+ automatic cgroup v2 heap ergonomics (~50% of container memory limit),
+  # Leave empty to use Elasticsearch 9.5.2+ automatic cgroup v2 heap sizing (~50% of container memory limit),
   # or specify explicit JVM options (e.g., "-Xms1g -Xmx1g").
   esJavaOpts: ""
   autoCreateIndex: "-findline-events-*,.*"
@@ -425,4 +426,4 @@ podDisruptionBudget:
   # Enable when replicaCount >= 2 (or autoscaling.enabled=true with minReplicas >= 2).
   enabled: false
   minAvailable: 1
-  # maxUnavailable: 1
+  maxUnavailable: null

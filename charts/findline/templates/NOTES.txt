@@ -1,4 +1,4 @@
-Findline Search Engine has been deployed to Kubernetes!
+Findline has been deployed.
 
 1. Get the Findline API Service URL:
 {{- if contains "NodePort" .Values.service.type }}

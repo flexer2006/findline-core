@@ -1,25 +1,25 @@
 {{- if .Values.elasticsearch.enabled }}
-{{- $isMultiNode := include "findline.elasticsearchMultiNode" . -}}
-{{- $esSvcName := include "findline.elasticsearchFullname" . -}}
-{{- $esHeadlessName := include "findline.elasticsearchHeadlessFullname" . -}}
-{{- $httpTlsActive := and .Values.elasticsearch.security.enabled .Values.elasticsearch.security.httpTls.enabled -}}
-{{- $transportTlsActive := and .Values.elasticsearch.security.enabled .Values.elasticsearch.security.transportTls.enabled -}}
-{{- $esScheme := ternary "https" "http" $httpTlsActive -}}
-{{- $esTransportPort := int (.Values.elasticsearch.service.transportPort | default 9300) -}}
-{{- $esHttpTlsCa := printf "/usr/share/elasticsearch/config/certs/http/%s" .Values.elasticsearch.security.httpTls.caCertFile -}}
-{{- $esTransportTlsDir := "/usr/share/elasticsearch/config/certs/transport" -}}
-{{- $esHttpTlsDir := "/usr/share/elasticsearch/config/certs/http" -}}
-{{- $esImage := include "findline.image" (dict "image" .Values.elasticsearch.image) -}}
-{{- $cbMap := .Values.elasticsearch.circuitBreakers | default dict -}}
-{{- $useRealMem := true -}}
-{{- if hasKey $cbMap "useRealMemory" -}}
-  {{- $useRealMem = $cbMap.useRealMemory -}}
-{{- end -}}
-{{- $defaultTotalLimit := ternary "95%" "70%" $useRealMem -}}
-{{- $probeHost := ternary $esSvcName "127.0.0.1" $httpTlsActive -}}
-{{- $probeTlsFlags := "" -}}
-{{- if $httpTlsActive -}}
-  {{- $probeTlsFlags = printf " --resolve %s:9200:127.0.0.1 --cacert %q" $esSvcName $esHttpTlsCa -}}
+{{- $isMultiNode := include "findline.elasticsearchMultiNode" . }}
+{{- $esSvcName := include "findline.elasticsearchFullname" . }}
+{{- $esHeadlessName := include "findline.elasticsearchHeadlessFullname" . }}
+{{- $httpTlsActive := and .Values.elasticsearch.security.enabled .Values.elasticsearch.security.httpTls.enabled }}
+{{- $transportTlsActive := and .Values.elasticsearch.security.enabled .Values.elasticsearch.security.transportTls.enabled }}
+{{- $esScheme := ternary "https" "http" $httpTlsActive }}
+{{- $esTransportPort := int (.Values.elasticsearch.service.transportPort | default 9300) }}
+{{- $esHttpTlsCa := printf "/usr/share/elasticsearch/config/certs/http/%s" .Values.elasticsearch.security.httpTls.caCertFile }}
+{{- $esTransportTlsDir := "/usr/share/elasticsearch/config/certs/transport" }}
+{{- $esHttpTlsDir := "/usr/share/elasticsearch/config/certs/http" }}
+{{- $esImage := include "findline.image" (dict "image" .Values.elasticsearch.image) }}
+{{- $cbMap := .Values.elasticsearch.circuitBreakers | default dict }}
+{{- $useRealMem := true }}
+{{- if hasKey $cbMap "useRealMemory" }}
+  {{- $useRealMem = index $cbMap "useRealMemory" }}
+{{- end }}
+{{- $defaultTotalLimit := ternary "95%" "70%" $useRealMem }}
+{{- $probeHost := ternary $esSvcName "127.0.0.1" $httpTlsActive }}
+{{- $probeTlsFlags := "" }}
+{{- if $httpTlsActive }}
+  {{- $probeTlsFlags = printf " --resolve %s:9200:127.0.0.1 --cacert %q" $esSvcName $esHttpTlsCa }}
 {{- end -}}
 apiVersion: apps/v1
 kind: StatefulSet

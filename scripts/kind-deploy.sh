@@ -151,12 +151,12 @@ require_cmds docker kind kubectl helm curl
 docker info >/dev/null 2>&1 || die "Docker daemon is not accessible."
 [[ -f "$DOCKERFILE_PATH" ]] || die "Dockerfile not found: $DOCKERFILE_PATH"
 
-if kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}" && [[ "$RECREATE_CLUSTER" == "true" ]]; then
+if grep -qx "${CLUSTER_NAME}" < <(kind get clusters 2>/dev/null) && [[ "$RECREATE_CLUSTER" == "true" ]]; then
 	log INFO "Deleting existing Kind cluster '${CLUSTER_NAME}'..."
 	kind delete cluster --name "${CLUSTER_NAME}"
 fi
 
-if ! kind get clusters 2>/dev/null | grep -qx "${CLUSTER_NAME}"; then
+if ! grep -qx "${CLUSTER_NAME}" < <(kind get clusters 2>/dev/null); then
 	log INFO "Creating Kind cluster '${CLUSTER_NAME}' (${LISTEN_ADDR}:${HOST_PORT}->${NODE_PORT})..."
 	kind_create_args=(create cluster --name "${CLUSTER_NAME}" --config - --wait "${KIND_WAIT}")
 	if [[ -n "${KIND_NODE_IMAGE}" ]]; then

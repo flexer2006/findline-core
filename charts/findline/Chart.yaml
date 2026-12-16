@@ -1,6 +1,6 @@
 apiVersion: v2
 name: findline
-description: High-Assurance Audit and Operational-Event Search Engine Helm Chart (targets Kubernetes 1.31+)
+description: Audit and operational-event search engine Helm chart (Kubernetes 1.31+)
 type: application
 version: 1.0.0
 appVersion: "1.0.0"

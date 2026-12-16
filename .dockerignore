@@ -3,6 +3,7 @@
 .gitignore
 .dockerignore
 .idea
+.cache/
 .golangci.yml
 .go-arch-lint.yml
 Taskfile.yml
@@ -19,11 +20,5 @@ deploy/findline.yaml
 migrations/*.down.sql
 /findline-server
 coverage.*
-*.coverprofile
 *.test
 *.out
-.env
-.env.*
-*.pem
-*.key
-*.crt

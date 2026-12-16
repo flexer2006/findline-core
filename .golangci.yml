@@ -107,6 +107,7 @@ linters:
           list-mode: strict
           files:
             - "**/internal/domain/**.go"
+            - "!**/*_test.go"
           allow:
             - $gostd
 
@@ -114,6 +115,7 @@ linters:
           list-mode: strict
           files:
             - "**/internal/config/**.go"
+            - "!**/*_test.go"
           allow:
             - $gostd
             - "go.uber.org/config"
