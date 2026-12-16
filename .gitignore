@@ -1,9 +1,7 @@
 /findline-server
+.idea/
+.cache/
+coverage.*
+coverage.html
 *.test
 *.out
-.idea/
-.env
-.env.*
-*.pem
-*.key
-*.crt

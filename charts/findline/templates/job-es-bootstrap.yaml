@@ -1,11 +1,11 @@
 {{- if .Values.elasticsearch.bootstrapTemplates.enabled }}
-{{- $esRawUrls := include "findline.elasticsearchUrl" . -}}
-{{- $esCaSecret := include "findline.esCaCertSecretName" . -}}
-{{- $esCaFile := include "findline.esCaCertFileName" . -}}
-{{- $esCaFlag := "" -}}
-{{- if $esCaSecret -}}
-{{- $esCaFlag = printf " --cacert %q" (printf "/etc/findline/certs/es/%s" $esCaFile) -}}
-{{- end -}}
+{{- $esRawUrls := include "findline.elasticsearchUrl" . }}
+{{- $esCaSecret := include "findline.esCaCertSecretName" . }}
+{{- $esCaFile := include "findline.esCaCertFileName" . }}
+{{- $esCaFlag := "" }}
+{{- if $esCaSecret }}
+{{- $esCaFlag = printf " --cacert %q" (printf "/etc/findline/certs/es/%s" $esCaFile) }}
+{{- end }}
 {{- $esImage := include "findline.image" (dict "image" .Values.elasticsearch.image) -}}
 apiVersion: batch/v1
 kind: Job

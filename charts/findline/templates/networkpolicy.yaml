@@ -1,14 +1,14 @@
 {{- if .Values.networkPolicy.enabled }}
-{{- $isEsMultiNode := include "findline.elasticsearchMultiNode" . -}}
-{{- $dnsPort := int (.Values.networkPolicy.dnsPort | default 53) -}}
-{{- $dnsNsSel := dict "matchLabels" (dict "kubernetes.io/metadata.name" "kube-system") -}}
-{{- if hasKey .Values.networkPolicy "dnsNamespaceSelector" -}}
-  {{- $dnsNsSel = .Values.networkPolicy.dnsNamespaceSelector -}}
-{{- end -}}
-{{- $dnsPodSel := dict "matchLabels" (dict "k8s-app" "kube-dns") -}}
-{{- if hasKey .Values.networkPolicy "dnsPodSelector" -}}
-  {{- $dnsPodSel = .Values.networkPolicy.dnsPodSelector -}}
-{{- end -}}
+{{- $isEsMultiNode := include "findline.elasticsearchMultiNode" . }}
+{{- $dnsPort := int (.Values.networkPolicy.dnsPort | default 53) }}
+{{- $dnsNsSel := dict "matchLabels" (dict "kubernetes.io/metadata.name" "kube-system") }}
+{{- if hasKey .Values.networkPolicy "dnsNamespaceSelector" }}
+  {{- $dnsNsSel = .Values.networkPolicy.dnsNamespaceSelector }}
+{{- end }}
+{{- $dnsPodSel := dict "matchLabels" (dict "k8s-app" "kube-dns") }}
+{{- if hasKey .Values.networkPolicy "dnsPodSelector" }}
+  {{- $dnsPodSel = .Values.networkPolicy.dnsPodSelector }}
+{{- end }}
 {{- if .Values.elasticsearch.enabled }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

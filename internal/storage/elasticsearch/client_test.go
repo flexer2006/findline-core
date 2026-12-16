@@ -701,8 +701,27 @@ func TestBootstrapEmbedded_RealArtifacts(t *testing.T) {
 	}
 }
 
+func newStaticOKBootstrapClient(t *testing.T, body string) *Client {
+	t.Helper()
+
+	return newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(testHeaderProduct, testProductValue)
+		w.WriteHeader(http.StatusOK)
+		if _, wErr := w.Write([]byte(body)); wErr != nil {
+			t.Errorf("write failed: %v", wErr)
+		}
+	}, testTimeoutStandard)
+}
+
 func TestBootstrapTemplates_ErrorHandling(t *testing.T) {
 	t.Parallel()
+
+	minimalSetupWithBody := func(body string) func(t *testing.T) (*Client, string) {
+		return func(t *testing.T) (*Client, string) {
+			t.Helper()
+			return newStaticOKBootstrapClient(t, body), writeTestTemplates(t, minimalTemplateFiles())
+		}
+	}
 
 	tests := [...]struct {
 		setup func(t *testing.T) (*Client, string)
@@ -712,34 +731,18 @@ func TestBootstrapTemplates_ErrorHandling(t *testing.T) {
 			name: "missing template file",
 			setup: func(t *testing.T) (*Client, string) {
 				t.Helper()
-				client := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-					w.Header().Set(testHeaderProduct, testProductValue)
-					w.WriteHeader(http.StatusOK)
-					if _, wErr := w.Write([]byte(testAckTrueBody)); wErr != nil {
-						t.Errorf("write failed: %v", wErr)
-					}
-				}, testTimeoutStandard)
-
 				tmpDir := writeTestTemplates(t, map[string]string{
 					ILMPolicyFileName:                 `{}`,
 					ComponentTemplateSettingsFileName: `{}`,
 					ComponentTemplateMappingsFileName: `{}`,
 				})
-				return client, tmpDir
+				return newStaticOKBootstrapClient(t, testAckTrueBody), tmpDir
 			},
 		},
 		{
 			name: "symlink escaping templates directory rejected by os.OpenRoot",
 			setup: func(t *testing.T) (*Client, string) {
 				t.Helper()
-				client := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-					w.Header().Set(testHeaderProduct, testProductValue)
-					w.WriteHeader(http.StatusOK)
-					if _, wErr := w.Write([]byte(testAckTrueBody)); wErr != nil {
-						t.Errorf("write failed: %v", wErr)
-					}
-				}, testTimeoutStandard)
-
 				outsideFile := filepath.Join(t.TempDir(), "tok_outside.json")
 				if err := os.WriteFile(outsideFile, []byte(`{}`), testFilePermOwnerOnly); err != nil {
 					t.Fatalf("write outside file: %v", err)
@@ -752,36 +755,16 @@ func TestBootstrapTemplates_ErrorHandling(t *testing.T) {
 				if err := os.Symlink(outsideFile, filepath.Join(tmpDir, ILMPolicyFileName)); err != nil {
 					t.Fatalf("create symlink: %v", err)
 				}
-				return client, tmpDir
+				return newStaticOKBootstrapClient(t, testAckTrueBody), tmpDir
 			},
 		},
 		{
-			name: "unacknowledged 200 OK response fails",
-			setup: func(t *testing.T) (*Client, string) {
-				t.Helper()
-				client := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-					w.Header().Set(testHeaderProduct, testProductValue)
-					w.WriteHeader(http.StatusOK)
-					if _, wErr := w.Write([]byte(testAckFalseBody)); wErr != nil {
-						t.Errorf("write failed: %v", wErr)
-					}
-				}, testTimeoutStandard)
-				return client, writeTestTemplates(t, minimalTemplateFiles())
-			},
+			name:  "unacknowledged 200 OK response fails",
+			setup: minimalSetupWithBody(testAckFalseBody),
 		},
 		{
-			name: "invalid JSON in 200 OK response fails",
-			setup: func(t *testing.T) (*Client, string) {
-				t.Helper()
-				client := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-					w.Header().Set(testHeaderProduct, testProductValue)
-					w.WriteHeader(http.StatusOK)
-					if _, wErr := w.Write([]byte(testInvalidJSONBody)); wErr != nil {
-						t.Errorf("write failed: %v", wErr)
-					}
-				}, testTimeoutStandard)
-				return client, writeTestTemplates(t, minimalTemplateFiles())
-			},
+			name:  "invalid JSON in 200 OK response fails",
+			setup: minimalSetupWithBody(testInvalidJSONBody),
 		},
 		{
 			name: "nil client returns error",

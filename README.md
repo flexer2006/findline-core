@@ -28,6 +28,14 @@ docker build -t findline-api:local -f deploy/Dockerfile .
 ./scripts/kind-deploy.sh --recreate
 ```
 
+## Verify
+
+Run the full local quality gate (`deps:check`, `fmt:check`, `vet`, `lint`, `deadcode`, `vuln`, and `test` with `GOEXPERIMENT=runtimesecret`):
+
+```bash
+task check
+```
+
 ## HTTP API
 
 | Method   | Path               | Purpose                                                      |
