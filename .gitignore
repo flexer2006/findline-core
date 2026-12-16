@@ -1,0 +1,9 @@
+/findline-server
+*.test
+*.out
+.idea/
+.env
+.env.*
+*.pem
+*.key
+*.crt

@@ -1,0 +1,208 @@
+version: 3
+workdir: .
+
+allow:
+  depOnAnyVendor: false
+  deepScan: true
+  ignoreNotFoundComponents: false
+
+exclude:
+  - tests/e2e/harness
+
+excludeFiles:
+  - "^.*_test\\.go$"
+
+vendors:
+  es:
+    in:
+      - github.com/elastic/go-elasticsearch/v9
+      - github.com/elastic/go-elasticsearch/v9/**
+      - github.com/elastic/elastic-transport-go/v8
+      - github.com/elastic/elastic-transport-go/v8/**
+  pgx:
+    in:
+      - github.com/jackc/pgx/v5
+      - github.com/jackc/pgx/v5/**
+  fx:
+    in:
+      - go.uber.org/fx
+      - go.uber.org/fx/**
+  chi:
+    in:
+      - github.com/go-chi/chi/v5
+      - github.com/go-chi/chi/v5/**
+  goleak:
+    in:
+      - go.uber.org/goleak
+      - go.uber.org/goleak/**
+  x_sync:
+    in:
+      - golang.org/x/sync
+      - golang.org/x/sync/**
+  x_sys:
+    in:
+      - golang.org/x/sys
+      - golang.org/x/sys/**
+  x_text:
+    in:
+      - golang.org/x/text
+      - golang.org/x/text/**
+  uber_config:
+    in:
+      - go.uber.org/config
+      - go.uber.org/config/**
+  zap:
+    in:
+      - go.uber.org/zap
+      - go.uber.org/zap/**
+  runtime_secret:
+    in:
+      - runtime/secret
+
+components:
+  domain:
+    in:
+      - internal/domain
+      - internal/domain/**
+  config:
+    in:
+      - internal/config
+      - internal/config/**
+  platform:
+    in:
+      - internal/platform
+      - internal/platform/**
+  app:
+    in:
+      - internal/app
+      - internal/app/**
+  storage_postgres:
+    in:
+      - internal/storage/postgres
+      - internal/storage/postgres/**
+  storage_elasticsearch:
+    in:
+      - internal/storage/elasticsearch
+      - internal/storage/elasticsearch/**
+  auth:
+    in:
+      - internal/auth
+      - internal/auth/**
+  ingest:
+    in:
+      - internal/ingest
+      - internal/ingest/**
+  query:
+    in:
+      - internal/query
+      - internal/query/**
+  cmd:
+    in:
+      - cmd/findline-server
+      - cmd/findline-server/**
+  testutil:
+    in:
+      - tests/testutil
+      - tests/testutil/**
+  migrations:
+    in:
+      - migrations
+      - migrations/**
+  deploy_elasticsearch:
+    in:
+      - deploy/elasticsearch
+      - deploy/elasticsearch/**
+
+commonComponents:
+  - domain
+  - config
+  - platform
+
+deps:
+  config:
+    mayDependOn: []
+    canUse:
+      - uber_config
+
+  platform:
+    mayDependOn: []
+    canUse:
+      - x_sys
+      - zap
+
+  app:
+    mayDependOn:
+      - config
+      - platform
+      - storage_postgres
+      - storage_elasticsearch
+      - auth
+      - ingest
+      - query
+    canUse:
+      - fx
+      - chi
+      - es
+      - pgx
+      - x_sync
+      - x_sys
+      - zap
+
+  storage_postgres:
+    mayDependOn:
+      - migrations
+    canUse:
+      - pgx
+
+  storage_elasticsearch:
+    mayDependOn:
+      - deploy_elasticsearch
+    canUse:
+      - es
+
+  auth:
+    mayDependOn:
+      - domain
+    canUse: []
+
+  ingest:
+    mayDependOn:
+      - storage_postgres
+      - storage_elasticsearch
+    canUse:
+      - es
+      - chi
+      - x_sync
+      - zap
+
+  query:
+    mayDependOn:
+      - auth
+    canUse:
+      - es
+      - chi
+      - runtime_secret
+      - x_text
+      - zap
+
+  cmd:
+    mayDependOn:
+      - platform
+      - app
+      - storage_postgres
+      - storage_elasticsearch
+      - auth
+      - ingest
+      - query
+    canUse:
+      - es
+      - pgx
+      - fx
+      - chi
+      - x_sync
+      - x_sys
+      - zap
+
+  testutil:
+    mayDependOn: []
+    anyVendorDeps: true
