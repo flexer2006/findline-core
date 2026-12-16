@@ -1,0 +1,51 @@
+# Findline Server Configuration Template
+# Precedence: typed Go defaults < YAML file (FINDLINE_CONFIG_FILE) < environment variables (FINDLINE_*)
+# Secrets (postgres.dsn credentials, elasticsearch.password, security.cursor_hmac_secret)
+# must be supplied via environment variables or Kubernetes Secrets in production.
+
+server:
+  log_level: info               # FINDLINE_LOG_LEVEL, LOG_LEVEL
+  port: 10079                   # FINDLINE_PORT, PORT
+  startup_timeout: 15s          # FINDLINE_STARTUP_TIMEOUT
+  shutdown_timeout: 30s         # FINDLINE_SHUTDOWN_TIMEOUT
+  read_header_timeout: 5s       # FINDLINE_READ_HEADER_TIMEOUT
+  idle_timeout: 60s             # FINDLINE_IDLE_TIMEOUT
+  readiness_timeout: 1500ms     # FINDLINE_READINESS_TIMEOUT
+
+postgres:
+  dsn: postgres://localhost:5432/findline?sslmode=disable  # FINDLINE_PG_DSN, DATABASE_URL, POSTGRES_DSN
+  max_conns: 50                 # FINDLINE_PG_MAX_CONNS
+  min_conns: 5                  # FINDLINE_PG_MIN_CONNS
+  max_conn_lifetime: 1h         # FINDLINE_PG_MAX_CONN_LIFETIME
+  max_conn_idle_time: 30m       # FINDLINE_PG_MAX_CONN_IDLE_TIME
+  statement_timeout: 500ms      # FINDLINE_PG_STATEMENT_TIMEOUT
+  dial_timeout: 3s              # FINDLINE_PG_DIAL_TIMEOUT
+
+elasticsearch:
+  addresses:                    # FINDLINE_ES_ADDRESSES, FINDLINE_ES_URL, ELASTICSEARCH_URL
+    - http://localhost:9200
+  timeout: 3000ms               # FINDLINE_ES_TIMEOUT
+  username: ""                  # FINDLINE_ES_USERNAME
+  password: ""                  # FINDLINE_ES_PASSWORD
+  ca_cert_file: ""              # FINDLINE_ES_CA_CERT_FILE
+
+search_limits:
+  max_query_length: 1024        # FINDLINE_SEARCH_MAX_QUERY_LENGTH
+  default_page_size: 25         # FINDLINE_SEARCH_DEFAULT_PAGE_SIZE
+  max_page_size: 100            # FINDLINE_SEARCH_MAX_PAGE_SIZE
+  max_facet_buckets: 100        # FINDLINE_SEARCH_MAX_FACET_BUCKETS
+  max_timeline_buckets: 500     # FINDLINE_SEARCH_MAX_TIMELINE_BUCKETS
+  query_timeout: 3000ms         # FINDLINE_SEARCH_QUERY_TIMEOUT
+
+ingest_limits:
+  max_batch_items: 5000         # FINDLINE_INGEST_MAX_BATCH_ITEMS
+  max_batch_bytes: 10485760     # FINDLINE_INGEST_MAX_BATCH_BYTES
+  max_message_length: 8192      # FINDLINE_INGEST_MAX_MESSAGE_LENGTH
+  max_payload_properties: 50    # FINDLINE_INGEST_MAX_PAYLOAD_PROPERTIES
+  request_timeout: 10s          # FINDLINE_INGEST_REQUEST_TIMEOUT
+
+security:
+  subject_header: X-Findline-Subject-ID  # FINDLINE_SUBJECT_HEADER
+  cursor_hmac_secret: ""                 # FINDLINE_CURSOR_HMAC_SECRET (required, >=32 bytes)
+  cursor_lifetime: 5m                    # FINDLINE_CURSOR_LIFETIME
+  pit_keep_alive: 2m                     # FINDLINE_PIT_KEEPALIVE, FINDLINE_PIT_KEEP_ALIVE
