@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "index_patterns": [
+    "findline-events-*"
+  ],
+  "data_stream": {
+    "allow_custom_routing": true
+  },
+  "composed_of": [
+    "findline_events_settings_v1",
+    "findline_events_mappings_v1"
+  ],
+  "priority": 500,
+  "allow_auto_create": true,
+  "_meta": {
+    "description": "Composable index template for Findline event data streams on Elasticsearch 9.5.2+ with custom tenant routing",
+    "version": "2.0.0"
+  }
+}

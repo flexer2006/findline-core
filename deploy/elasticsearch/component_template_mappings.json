@@ -1,0 +1,85 @@
+{
+  "version": 2,
+  "template": {
+    "mappings": {
+      "dynamic": "strict",
+      "_routing": {
+        "required": true
+      },
+      "properties": {
+        "@timestamp": {
+          "type": "date_nanos"
+        },
+        "timestamp": {
+          "type": "alias",
+          "path": "@timestamp"
+        },
+        "ingested_at": {
+          "type": "date"
+        },
+        "event_id": {
+          "type": "keyword"
+        },
+        "logical_index_id": {
+          "type": "keyword"
+        },
+        "tenant_id": {
+          "type": "keyword"
+        },
+        "service": {
+          "type": "keyword"
+        },
+        "event_code": {
+          "type": "keyword",
+          "fields": {
+            "tokenized": {
+              "type": "text",
+              "analyzer": "code_analyzer",
+              "norms": false
+            }
+          }
+        },
+        "severity": {
+          "type": "keyword"
+        },
+        "message": {
+          "type": "text",
+          "analyzer": "findline_multilingual_analyzer",
+          "fields": {
+            "raw": {
+              "type": "keyword",
+              "doc_values": false,
+              "ignore_above": 512
+            },
+            "ru": {
+              "type": "text",
+              "analyzer": "findline_ru_analyzer"
+            },
+            "en": {
+              "type": "text",
+              "analyzer": "findline_en_analyzer"
+            }
+          }
+        },
+        "payload": {
+          "type": "object",
+          "enabled": false
+        },
+        "host": {
+          "type": "keyword"
+        },
+        "trace_id": {
+          "type": "keyword",
+          "doc_values": false
+        },
+        "schema_version": {
+          "type": "keyword"
+        }
+      }
+    }
+  },
+  "_meta": {
+    "description": "Strict mappings for Findline canonical audit events v1 (Elasticsearch 9.5.2+ production optimized)",
+    "version": "2.0.0"
+  }
+}
