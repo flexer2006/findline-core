@@ -1,0 +1,428 @@
+replicaCount: 1
+
+nameOverride: ""
+fullnameOverride: ""
+
+image:
+  repository: findline-api
+  tag: "1.0.0"
+  digest: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+serviceAccount:
+  create: true
+  annotations: {}
+  name: ""
+
+podAnnotations: {}
+podLabels: {}
+priorityClassName: ""
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxUnavailable: 0
+    maxSurge: 1
+
+revisionHistoryLimit: 5
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop:
+      - ALL
+
+lifecycle:
+  # Native Kubernetes 1.30+ sleep action (KEP-3960); distroless-compatible (no shell required).
+  preStopSleepSeconds: 5
+
+# Must satisfy terminationGracePeriodSeconds >= lifecycle.preStopSleepSeconds + config.shutdownTimeout + 5s.
+terminationGracePeriodSeconds: 45
+
+tmpVolume:
+  sizeLimit: 64Mi
+
+service:
+  type: ClusterIP
+  port: 10079
+  targetPort: http
+  annotations: {}
+
+autoscaling:
+  enabled: false
+  minReplicas: 2
+  maxReplicas: 10
+  targetCPUUtilizationPercentage: 80
+  # targetMemoryUtilizationPercentage: 80
+  behavior:
+    scaleDown:
+      stabilizationWindowSeconds: 300
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+
+env:
+  # Leave empty to let Go auto-calibrate GOMEMLIMIT to 85% of Linux cgroup v2 memory.max,
+  # or set explicitly strictly below resources.limits.memory (e.g., "420MiB" for 512Mi limit).
+  GOMEMLIMIT: ""
+  GOGC: "100"
+
+probes:
+  liveness:
+    path: /healthz
+    port: http
+    initialDelaySeconds: 0
+    periodSeconds: 10
+    timeoutSeconds: 2
+    failureThreshold: 3
+  readiness:
+    path: /readyz
+    port: http
+    initialDelaySeconds: 0
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 2
+  startup:
+    path: /startupz
+    port: http
+    initialDelaySeconds: 2
+    periodSeconds: 5
+    timeoutSeconds: 3
+    failureThreshold: 12
+
+config:
+  serverPort: 10079
+  logLevel: "info"
+  startupTimeout: "15s"
+  shutdownTimeout: "30s"
+  readHeaderTimeout: "5s"
+  idleTimeout: "60s"
+  readinessTimeout: "1500ms"
+  postgres:
+    maxConns: 15
+    minConns: 2
+    maxConnLifetime: "1h"
+    maxConnIdleTime: "30m"
+    statementTimeout: "500ms"
+    dialTimeout: "3s"
+  elasticsearch:
+    timeout: "3000ms"
+  search:
+    maxQueryLength: 1024
+    defaultPageSize: 25
+    maxPageSize: 100
+    maxFacetBuckets: 100
+    maxTimelineBuckets: 500
+    queryTimeout: "3000ms"
+  ingest:
+    maxBatchItems: 5000
+    maxBatchBytes: 10485760
+    maxMessageLength: 8192
+    maxPayloadProperties: 50
+    requestTimeout: "10s"
+  security:
+    subjectHeader: "X-Findline-Subject-ID"
+    cursorLifetime: "5m"
+    pitKeepAlive: "2m"
+
+secrets:
+  # When existingSecret is set, the Secret MUST provide:
+  # FINDLINE_CURSOR_HMAC_SECRET, POSTGRES_PASSWORD, ELASTIC_PASSWORD, FINDLINE_PG_DSN
+  existingSecret: ""
+  # Set to true only for local/dev deployments to allow deterministic dev secrets when explicit secrets are omitted.
+  allowDeterministicDevSecret: false
+  # Supply >= 32 high-entropy bytes in production (or use secrets.existingSecret).
+  cursorHmacSecret: ""
+  postgresPassword: ""
+  elasticPassword: ""
+
+postgresql:
+  enabled: true
+  # Used when postgresql.enabled is false (unless secrets.existingSecret supplies FINDLINE_PG_DSN).
+  external:
+    host: ""
+    port: 5432
+    sslMode: "require"
+  image:
+    repository: postgres
+    tag: "16-alpine@sha256:f377d590e5474681d4d7838635031a2b50647923b7abfa803ce9b5ff35d5c663"
+    digest: ""
+    pullPolicy: IfNotPresent
+  podAnnotations: {}
+  podLabels: {}
+  priorityClassName: ""
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  terminationGracePeriodSeconds: 60
+  # postgres:16-alpine runs as built-in postgres user (UID/GID 70)
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 70
+    runAsGroup: 70
+    fsGroup: 70
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+  service:
+    port: 5432
+    annotations: {}
+  auth:
+    database: findline
+    username: postgres
+    sslMode: disable
+  tls:
+    enabled: false
+    existingSecret: ""
+    sslMode: "verify-full"
+    caCertFile: "ca.crt"
+    certFile: "tls.crt"
+    keyFile: "tls.key"
+  config:
+    maxConnections: 200
+    sharedBuffers: "128MB"
+    workMem: "4MB"
+  initSchema:
+    enabled: true
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+  probes:
+    startup:
+      initialDelaySeconds: 5
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 12
+    liveness:
+      initialDelaySeconds: 0
+      periodSeconds: 10
+      timeoutSeconds: 5
+      failureThreshold: 3
+    readiness:
+      initialDelaySeconds: 0
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 3
+  emptyDirSizeLimits:
+    run: 32Mi
+    tmp: 64Mi
+  persistence:
+    enabled: false
+    size: 1Gi
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    retentionPolicy:
+      whenDeleted: Retain
+      whenScaled: Retain
+
+elasticsearch:
+  enabled: true
+  # Used when elasticsearch.enabled is false (e.g., "https://es.example.com:9200").
+  # Supports comma-separated URLs.
+  externalUrl: ""
+  # Optional custom CA bundle Secret for external HTTPS Elasticsearch (mounted into findline-api as FINDLINE_ES_CA_CERT_FILE).
+  caCert:
+    existingSecret: ""
+    caCertFile: "ca.crt"
+  image:
+    repository: docker.elastic.co/elasticsearch/elasticsearch
+    tag: "9.5.2"
+    digest: ""
+    pullPolicy: IfNotPresent
+  podAnnotations: {}
+  podLabels: {}
+  priorityClassName: ""
+  nodeSelector: {}
+  tolerations: []
+  affinity: {}
+  topologySpreadConstraints: []
+  terminationGracePeriodSeconds: 120
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 1000
+    runAsGroup: 1000
+    fsGroup: 1000
+    fsGroupChangePolicy: OnRootMismatch
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+  service:
+    port: 9200
+    transportPort: 9300
+    annotations: {}
+  # For multi-node HA: set replicas: 3, discoveryType: "multi-node", and configure security.transportTls.
+  replicas: 1
+  discoveryType: "single-node"
+  # Leave empty to engage Elasticsearch 9.5.2+ automatic cgroup v2 heap ergonomics (~50% of container memory limit),
+  # or specify explicit JVM options (e.g., "-Xms1g -Xmx1g").
+  esJavaOpts: ""
+  autoCreateIndex: "-findline-events-*,.*"
+  circuitBreakers:
+    # Elastic official default for real-memory parent breaker is 95% (auto-selects 70% when useRealMemory=false if totalLimit is empty).
+    useRealMemory: true
+    totalLimit: ""
+    fielddataLimit: "40%"
+    requestLimit: "40%"
+  diskWatermarks:
+    low: "80%"
+    high: "85%"
+    floodStage: "90%"
+  security:
+    enabled: true
+    username: "elastic"
+    transportTls:
+      enabled: false
+      existingSecret: ""
+      caCertFile: "ca.crt"
+      certFile: "tls.crt"
+      keyFile: "tls.key"
+      verificationMode: "certificate"
+    httpTls:
+      enabled: false
+      existingSecret: ""
+      caCertFile: "ca.crt"
+      certFile: "tls.crt"
+      keyFile: "tls.key"
+  bootstrapTemplates:
+    enabled: true
+    backoffLimit: 3
+    activeDeadlineSeconds: 180
+    ttlSecondsAfterFinished: 600
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 200m
+        memory: 128Mi
+  sysctlInitContainer:
+    enabled: false
+    image:
+      repository: busybox
+      tag: "1.36"
+      digest: ""
+      pullPolicy: IfNotPresent
+    resources:
+      requests:
+        cpu: 10m
+        memory: 16Mi
+      limits:
+        cpu: 50m
+        memory: 32Mi
+  configInitResources:
+    requests:
+      cpu: 25m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 64Mi
+  resources:
+    requests:
+      cpu: 250m
+      memory: 1Gi
+    limits:
+      cpu: 1000m
+      memory: 2Gi
+  probes:
+    startup:
+      initialDelaySeconds: 10
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 24
+    liveness:
+      # Disabled by default per Elastic official Kubernetes best practices (prevents GC-pause restart cascades).
+      # When enabled, uses lightweight tcpSocket check against port http.
+      enabled: false
+      initialDelaySeconds: 0
+      periodSeconds: 30
+      timeoutSeconds: 5
+      failureThreshold: 6
+    readiness:
+      initialDelaySeconds: 0
+      periodSeconds: 5
+      timeoutSeconds: 3
+      failureThreshold: 3
+  emptyDirSizeLimits:
+    tmp: 128Mi
+    logs: 256Mi
+    config: 32Mi
+  persistence:
+    enabled: false
+    size: 2Gi
+    storageClass: ""
+    accessModes:
+      - ReadWriteOnce
+    retentionPolicy:
+      whenDeleted: Retain
+      whenScaled: Retain
+  podDisruptionBudget:
+    enabled: false
+    maxUnavailable: 1
+
+networkPolicy:
+  enabled: true
+  allowAllApiIngress: false
+  apiIngressFrom:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/component: ingress-gateway
+  dnsPort: 53
+  dnsNamespaceSelector:
+    matchLabels:
+      kubernetes.io/metadata.name: kube-system
+  dnsPodSelector:
+    matchLabels:
+      k8s-app: kube-dns
+  # Required when elasticsearch.enabled=false and networkPolicy.enabled=true (unless externalElasticsearchTo is set).
+  externalElasticsearchCIDRs: []
+  # Optional subnets excluded from externalElasticsearchCIDRs (note: 169.254.169.254/32 is excluded automatically when CIDR is 0.0.0.0/0).
+  externalElasticsearchExceptCIDRs: []
+  externalElasticsearchTo: []
+  # Required when postgresql.enabled=false and networkPolicy.enabled=true (unless externalPostgresqlTo is set).
+  externalPostgresqlCIDRs: []
+  # Optional subnets excluded from externalPostgresqlCIDRs (note: 169.254.169.254/32 is excluded automatically when CIDR is 0.0.0.0/0).
+  externalPostgresqlExceptCIDRs: []
+  externalPostgresqlTo: []
+
+podDisruptionBudget:
+  # Disabled by default when replicaCount is 1 so voluntary node drains are not blocked.
+  # Enable when replicaCount >= 2 (or autoscaling.enabled=true with minReplicas >= 2).
+  enabled: false
+  minAvailable: 1
+  # maxUnavailable: 1

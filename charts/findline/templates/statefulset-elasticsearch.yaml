@@ -1,0 +1,362 @@
+{{- if .Values.elasticsearch.enabled }}
+{{- $isMultiNode := include "findline.elasticsearchMultiNode" . -}}
+{{- $esSvcName := include "findline.elasticsearchFullname" . -}}
+{{- $esHeadlessName := include "findline.elasticsearchHeadlessFullname" . -}}
+{{- $httpTlsActive := and .Values.elasticsearch.security.enabled .Values.elasticsearch.security.httpTls.enabled -}}
+{{- $transportTlsActive := and .Values.elasticsearch.security.enabled .Values.elasticsearch.security.transportTls.enabled -}}
+{{- $esScheme := ternary "https" "http" $httpTlsActive -}}
+{{- $esTransportPort := int (.Values.elasticsearch.service.transportPort | default 9300) -}}
+{{- $esHttpTlsCa := printf "/usr/share/elasticsearch/config/certs/http/%s" .Values.elasticsearch.security.httpTls.caCertFile -}}
+{{- $esTransportTlsDir := "/usr/share/elasticsearch/config/certs/transport" -}}
+{{- $esHttpTlsDir := "/usr/share/elasticsearch/config/certs/http" -}}
+{{- $esImage := include "findline.image" (dict "image" .Values.elasticsearch.image) -}}
+{{- $cbMap := .Values.elasticsearch.circuitBreakers | default dict -}}
+{{- $useRealMem := true -}}
+{{- if hasKey $cbMap "useRealMemory" -}}
+  {{- $useRealMem = $cbMap.useRealMemory -}}
+{{- end -}}
+{{- $defaultTotalLimit := ternary "95%" "70%" $useRealMem -}}
+{{- $probeHost := ternary $esSvcName "127.0.0.1" $httpTlsActive -}}
+{{- $probeTlsFlags := "" -}}
+{{- if $httpTlsActive -}}
+  {{- $probeTlsFlags = printf " --resolve %s:9200:127.0.0.1 --cacert %q" $esSvcName $esHttpTlsCa -}}
+{{- end -}}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ $esSvcName | quote }}
+  labels:
+    {{- include "findline.elasticsearchLabels" . | nindent 4 }}
+spec:
+  serviceName: {{ $esHeadlessName | quote }}
+  podManagementPolicy: {{ if $isMultiNode }}Parallel{{ else }}OrderedReady{{ end }}
+  replicas: {{ .Values.elasticsearch.replicas }}
+  {{- if and .Values.elasticsearch.persistence.enabled .Values.elasticsearch.persistence.retentionPolicy }}
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: {{ .Values.elasticsearch.persistence.retentionPolicy.whenDeleted | default "Retain" }}
+    whenScaled: {{ .Values.elasticsearch.persistence.retentionPolicy.whenScaled | default "Retain" }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "findline.elasticsearchSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.elasticsearch.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "findline.elasticsearchLabels" . | nindent 8 }}
+        {{- with .Values.elasticsearch.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "findline.elasticsearchServiceAccountName" . | quote }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if .Values.elasticsearch.priorityClassName }}
+      priorityClassName: {{ .Values.elasticsearch.priorityClassName | quote }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.elasticsearch.terminationGracePeriodSeconds | default 120 }}
+      securityContext:
+        {{- include "findline.renderPodSecurityContext" .Values.elasticsearch.podSecurityContext | nindent 8 }}
+      {{- with .Values.elasticsearch.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.elasticsearch.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if .Values.elasticsearch.affinity }}
+      affinity:
+        {{- toYaml .Values.elasticsearch.affinity | nindent 8 }}
+      {{- else if $isMultiNode }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    {{- include "findline.elasticsearchSelectorLabels" . | nindent 20 }}
+                topologyKey: kubernetes.io/hostname
+      {{- end }}
+      {{- if .Values.elasticsearch.topologySpreadConstraints }}
+      topologySpreadConstraints:
+        {{- toYaml .Values.elasticsearch.topologySpreadConstraints | nindent 8 }}
+      {{- else if $isMultiNode }}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- include "findline.elasticsearchSelectorLabels" . | nindent 14 }}
+      {{- end }}
+      initContainers:
+        - name: init-config
+          image: {{ $esImage | quote }}
+          imagePullPolicy: {{ .Values.elasticsearch.image.pullPolicy }}
+          command:
+            - sh
+            - -ec
+            - cp -R /usr/share/elasticsearch/config/* /mnt/es-config/
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: {{ ((.Values.elasticsearch.configInitResources).requests).cpu | default "25m" | quote }}
+              memory: {{ ((.Values.elasticsearch.configInitResources).requests).memory | default "32Mi" | quote }}
+            limits:
+              cpu: {{ ((.Values.elasticsearch.configInitResources).limits).cpu | default "100m" | quote }}
+              memory: {{ ((.Values.elasticsearch.configInitResources).limits).memory | default "64Mi" | quote }}
+          volumeMounts:
+            - name: config
+              mountPath: /mnt/es-config
+        {{- if .Values.elasticsearch.sysctlInitContainer.enabled }}
+        - name: configure-sysctl
+          image: {{ include "findline.image" (dict "image" .Values.elasticsearch.sysctlInitContainer.image) | quote }}
+          imagePullPolicy: {{ .Values.elasticsearch.sysctlInitContainer.image.pullPolicy }}
+          command:
+            - sysctl
+            - -w
+            - vm.max_map_count=262144
+          securityContext:
+            privileged: true
+            runAsNonRoot: false
+            runAsUser: 0
+            readOnlyRootFilesystem: true
+          resources:
+            requests:
+              cpu: {{ .Values.elasticsearch.sysctlInitContainer.resources.requests.cpu | quote }}
+              memory: {{ .Values.elasticsearch.sysctlInitContainer.resources.requests.memory | quote }}
+            limits:
+              cpu: {{ .Values.elasticsearch.sysctlInitContainer.resources.limits.cpu | quote }}
+              memory: {{ .Values.elasticsearch.sysctlInitContainer.resources.limits.memory | quote }}
+        {{- end }}
+      containers:
+        - name: elasticsearch
+          image: {{ $esImage | quote }}
+          imagePullPolicy: {{ .Values.elasticsearch.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: {{ .Values.elasticsearch.securityContext.allowPrivilegeEscalation }}
+            readOnlyRootFilesystem: {{ .Values.elasticsearch.securityContext.readOnlyRootFilesystem }}
+            capabilities:
+              drop:
+                {{- toYaml .Values.elasticsearch.securityContext.capabilities.drop | nindent 16 }}
+          ports:
+            - name: http
+              containerPort: 9200
+              protocol: TCP
+            {{- if $isMultiNode }}
+            - name: transport
+              containerPort: {{ $esTransportPort }}
+              protocol: TCP
+            {{- end }}
+          env:
+            - name: node.name
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: ES_TMPDIR
+              value: "/tmp"
+            {{- if eq .Values.elasticsearch.discoveryType "single-node" }}
+            - name: discovery.type
+              value: "single-node"
+            {{- else }}
+            - name: cluster.name
+              value: {{ $esSvcName | quote }}
+            - name: transport.port
+              value: {{ printf "%d" $esTransportPort | quote }}
+            - name: discovery.seed_hosts
+              value: {{ printf "%s:%d" $esHeadlessName $esTransportPort | quote }}
+            {{- $seedNodes := list }}
+            {{- range $i := until (int .Values.elasticsearch.replicas) }}
+            {{- $seedNodes = append $seedNodes (printf "%s-%d" $esSvcName $i) }}
+            {{- end }}
+            - name: cluster.initial_master_nodes
+              value: {{ join "," $seedNodes | quote }}
+            {{- end }}
+            - name: action.auto_create_index
+              value: {{ .Values.elasticsearch.autoCreateIndex | default "-findline-events-*,.*" | quote }}
+            - name: indices.breaker.total.use_real_memory
+              value: {{ $useRealMem | quote }}
+            - name: indices.breaker.total.limit
+              value: {{ $cbMap.totalLimit | default $defaultTotalLimit | quote }}
+            - name: indices.breaker.fielddata.limit
+              value: {{ $cbMap.fielddataLimit | default "40%" | quote }}
+            - name: indices.breaker.request.limit
+              value: {{ $cbMap.requestLimit | default "40%" | quote }}
+            - name: cluster.routing.allocation.disk.watermark.low
+              value: {{ (.Values.elasticsearch.diskWatermarks).low | default "80%" | quote }}
+            - name: cluster.routing.allocation.disk.watermark.high
+              value: {{ (.Values.elasticsearch.diskWatermarks).high | default "85%" | quote }}
+            - name: cluster.routing.allocation.disk.watermark.flood_stage
+              value: {{ (.Values.elasticsearch.diskWatermarks).floodStage | default "90%" | quote }}
+            - name: xpack.security.enabled
+              value: {{ .Values.elasticsearch.security.enabled | quote }}
+            {{- if .Values.elasticsearch.security.enabled }}
+            - name: xpack.security.http.ssl.enabled
+              value: {{ $httpTlsActive | quote }}
+            {{- if $httpTlsActive }}
+            - name: xpack.security.http.ssl.key
+              value: {{ printf "%s/%s" $esHttpTlsDir .Values.elasticsearch.security.httpTls.keyFile | quote }}
+            - name: xpack.security.http.ssl.certificate
+              value: {{ printf "%s/%s" $esHttpTlsDir .Values.elasticsearch.security.httpTls.certFile | quote }}
+            - name: xpack.security.http.ssl.certificate_authorities
+              value: {{ printf "[\"%s\"]" $esHttpTlsCa | quote }}
+            {{- end }}
+            {{- if $transportTlsActive }}
+            - name: xpack.security.transport.ssl.enabled
+              value: "true"
+            - name: xpack.security.transport.ssl.verification_mode
+              value: {{ .Values.elasticsearch.security.transportTls.verificationMode | quote }}
+            - name: xpack.security.transport.ssl.key
+              value: {{ printf "%s/%s" $esTransportTlsDir .Values.elasticsearch.security.transportTls.keyFile | quote }}
+            - name: xpack.security.transport.ssl.certificate
+              value: {{ printf "%s/%s" $esTransportTlsDir .Values.elasticsearch.security.transportTls.certFile | quote }}
+            - name: xpack.security.transport.ssl.certificate_authorities
+              value: {{ printf "[\"%s/%s\"]" $esTransportTlsDir .Values.elasticsearch.security.transportTls.caCertFile | quote }}
+            {{- end }}
+            - name: ELASTIC_USERNAME
+              value: {{ .Values.elasticsearch.security.username | quote }}
+            - name: ELASTIC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "findline.secretName" . | quote }}
+                  key: ELASTIC_PASSWORD
+            {{- end }}
+            {{- if .Values.elasticsearch.esJavaOpts }}
+            - name: ES_JAVA_OPTS
+              value: {{ .Values.elasticsearch.esJavaOpts | quote }}
+            {{- end }}
+          resources:
+            requests:
+              cpu: {{ .Values.elasticsearch.resources.requests.cpu | quote }}
+              memory: {{ .Values.elasticsearch.resources.requests.memory | quote }}
+            limits:
+              cpu: {{ .Values.elasticsearch.resources.limits.cpu | quote }}
+              memory: {{ .Values.elasticsearch.resources.limits.memory | quote }}
+          startupProbe:
+            {{- if .Values.elasticsearch.security.enabled }}
+            exec:
+              command:
+                - sh
+                - -ec
+                - |
+                  AUTH=$(printf '%s:%s' "$ELASTIC_USERNAME" "$ELASTIC_PASSWORD" | base64 | tr -d '\n')
+                  printf 'header = "Authorization: Basic %s"\n' "$AUTH" | curl -sf -m {{ int .Values.elasticsearch.probes.startup.timeoutSeconds }}{{ $probeTlsFlags }} -K - "{{ $esScheme }}://{{ $probeHost }}:9200/" >/dev/null
+            {{- else }}
+            httpGet:
+              scheme: {{ upper $esScheme }}
+              path: "/"
+              port: http
+            {{- end }}
+            initialDelaySeconds: {{ .Values.elasticsearch.probes.startup.initialDelaySeconds }}
+            periodSeconds: {{ .Values.elasticsearch.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.elasticsearch.probes.startup.timeoutSeconds }}
+            failureThreshold: {{ .Values.elasticsearch.probes.startup.failureThreshold }}
+          {{- if .Values.elasticsearch.probes.liveness.enabled }}
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: {{ .Values.elasticsearch.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.elasticsearch.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.elasticsearch.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.elasticsearch.probes.liveness.failureThreshold }}
+          {{- end }}
+          readinessProbe:
+            {{- if .Values.elasticsearch.security.enabled }}
+            exec:
+              command:
+                - sh
+                - -ec
+                - |
+                  AUTH=$(printf '%s:%s' "$ELASTIC_USERNAME" "$ELASTIC_PASSWORD" | base64 | tr -d '\n')
+                  printf 'header = "Authorization: Basic %s"\n' "$AUTH" | curl -sf -m {{ int .Values.elasticsearch.probes.readiness.timeoutSeconds }}{{ $probeTlsFlags }} -K - "{{ $esScheme }}://{{ $probeHost }}:9200/_cluster/health?local=true&wait_for_status=yellow&timeout=1s" >/dev/null
+            {{- else }}
+            httpGet:
+              scheme: {{ upper $esScheme }}
+              path: "/_cluster/health?local=true&wait_for_status=yellow&timeout=1s"
+              port: http
+            {{- end }}
+            initialDelaySeconds: {{ .Values.elasticsearch.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.elasticsearch.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.elasticsearch.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.elasticsearch.probes.readiness.failureThreshold }}
+          volumeMounts:
+            - name: data
+              mountPath: /usr/share/elasticsearch/data
+            - name: config
+              mountPath: /usr/share/elasticsearch/config
+            - name: logs
+              mountPath: /usr/share/elasticsearch/logs
+            - name: tmp
+              mountPath: /tmp
+            {{- if $transportTlsActive }}
+            - name: transport-certs
+              mountPath: {{ $esTransportTlsDir }}
+              readOnly: true
+            {{- end }}
+            {{- if $httpTlsActive }}
+            - name: http-certs
+              mountPath: {{ $esHttpTlsDir }}
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: config
+          emptyDir:
+            sizeLimit: {{ (.Values.elasticsearch.emptyDirSizeLimits).config | default "32Mi" }}
+        - name: logs
+          emptyDir:
+            sizeLimit: {{ (.Values.elasticsearch.emptyDirSizeLimits).logs | default "256Mi" }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ (.Values.elasticsearch.emptyDirSizeLimits).tmp | default "128Mi" }}
+        {{- if $transportTlsActive }}
+        - name: transport-certs
+          secret:
+            secretName: {{ .Values.elasticsearch.security.transportTls.existingSecret | quote }}
+            defaultMode: 288
+        {{- end }}
+        {{- if $httpTlsActive }}
+        - name: http-certs
+          secret:
+            secretName: {{ .Values.elasticsearch.security.httpTls.existingSecret | quote }}
+            defaultMode: 288
+        {{- end }}
+        {{- if not .Values.elasticsearch.persistence.enabled }}
+        - name: data
+          emptyDir:
+            sizeLimit: {{ .Values.elasticsearch.persistence.size }}
+        {{- end }}
+  {{- if .Values.elasticsearch.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "findline.elasticsearchLabels" . | nindent 10 }}
+      spec:
+        accessModes:
+          {{- toYaml (.Values.elasticsearch.persistence.accessModes | default (list "ReadWriteOnce")) | nindent 10 }}
+        {{- if .Values.elasticsearch.persistence.storageClass }}
+        {{- if eq .Values.elasticsearch.persistence.storageClass "-" }}
+        storageClassName: ""
+        {{- else }}
+        storageClassName: {{ .Values.elasticsearch.persistence.storageClass | quote }}
+        {{- end }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.elasticsearch.persistence.size }}
+  {{- end }}
+{{- end }}

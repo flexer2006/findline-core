@@ -1,0 +1,11 @@
+{{- if and .Values.postgresql.enabled .Values.postgresql.initSchema.enabled }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ printf "%s-initdb" (include "findline.postgresFullname" .) | trunc 63 | trimSuffix "-" | quote }}
+  labels:
+    {{- include "findline.postgresLabels" . | nindent 4 }}
+data:
+  000001_init_auth_schema.up.sql: |-
+{{ .Files.Get "files/migrations/000001_init_auth_schema.up.sql" | indent 4 }}
+{{- end }}

@@ -1,0 +1,69 @@
+Findline Search Engine has been deployed to Kubernetes!
+
+1. Get the Findline API Service URL:
+{{- if contains "NodePort" .Values.service.type }}
+  export NODE_PORT=$(kubectl get --namespace {{ .Release.Namespace }} -o jsonpath="{.spec.ports[0].nodePort}" services {{ include "findline.apiFullname" . }})
+  export NODE_IP=$(kubectl get nodes --namespace {{ .Release.Namespace }} -o jsonpath="{.items[0].status.addresses[0].address}")
+  export FINDLINE_API_URL="http://$NODE_IP:$NODE_PORT"
+  echo "Findline API accessible at: $FINDLINE_API_URL"
+{{- else if contains "LoadBalancer" .Values.service.type }}
+  NOTE: It may take a few minutes for the LoadBalancer IP to be available.
+        Watch status with: kubectl get --namespace {{ .Release.Namespace }} svc -w {{ include "findline.apiFullname" . }}
+  export SERVICE_IP=$(kubectl get svc --namespace {{ .Release.Namespace }} {{ include "findline.apiFullname" . }} --template "{{"{{ range (index .status.loadBalancer.ingress 0) }}{{.}}{{ end }}"}}")
+  export FINDLINE_API_URL="http://$SERVICE_IP:{{ .Values.service.port }}"
+  echo "Findline API accessible at: $FINDLINE_API_URL"
+{{- else if contains "ClusterIP" .Values.service.type }}
+  kubectl port-forward --namespace {{ .Release.Namespace }} svc/{{ include "findline.apiFullname" . }} {{ .Values.service.port }}:{{ .Values.service.port }}
+  export FINDLINE_API_URL="http://127.0.0.1:{{ .Values.service.port }}"
+  echo "Findline API URL: $FINDLINE_API_URL"
+{{- end }}
+
+2. Probe Verification Commands (INV-OPS-001):
+  - Check process liveness:
+      curl -i "${FINDLINE_API_URL}{{ .Values.probes.liveness.path }}"
+  - Check service readiness:
+      curl -i "${FINDLINE_API_URL}{{ .Values.probes.readiness.path }}"
+  - Check startup status:
+      curl -i "${FINDLINE_API_URL}{{ .Values.probes.startup.path }}"
+
+3. Invariant Checks:
+  - Network isolation (INV-AUTH-008): Only API pods (and bootstrap job) can access datastores.
+  - Probe decoupling (INV-OPS-001): Transient DB outage causes {{ .Values.probes.readiness.path }} 503, while {{ .Values.probes.liveness.path }} remains 200 (zero pod restarts).
+  - Schema strictness (INV-SEARCH-002): ILM policy and strict composable templates are bootstrapped automatically when `elasticsearch.bootstrapTemplates.enabled=true`.
+{{- if not .Values.secrets.existingSecret }}
+
+WARNING: Chart-managed secrets are active. For production, supply `secrets.existingSecret`
+with keys: FINDLINE_CURSOR_HMAC_SECRET, POSTGRES_PASSWORD, ELASTIC_PASSWORD, FINDLINE_PG_DSN.
+{{- if not .Values.secrets.cursorHmacSecret }}
+WARNING: `secrets.cursorHmacSecret` is empty; a deterministic dev-only HMAC secret is active.
+Set `secrets.allowDeterministicDevSecret=false` and supply `secrets.existingSecret` or a high-entropy >= 32-byte secret in production.
+{{- end }}
+{{- if or (eq .Values.secrets.postgresPassword "postgrespassword") (eq .Values.secrets.elasticPassword "elasticpassword") }}
+WARNING: Default development passwords (`postgrespassword` / `elasticpassword`) are in use.
+Override them or use `secrets.existingSecret` before deploying outside local development.
+{{- end }}
+{{- end }}
+{{- if or (and .Values.postgresql.enabled (not .Values.postgresql.persistence.enabled)) (and .Values.elasticsearch.enabled (not .Values.elasticsearch.persistence.enabled)) }}
+
+WARNING: Ephemeral emptyDir storage is enabled for one or more datastores. Enable
+`postgresql.persistence.enabled=true` and `elasticsearch.persistence.enabled=true` for persistent data.
+{{- end }}
+{{- if not .Values.networkPolicy.enabled }}
+
+WARNING: `networkPolicy.enabled=false` disables Kubernetes NetworkPolicy isolation (INV-AUTH-008).
+{{- else if or .Values.networkPolicy.allowAllApiIngress (eq (len (.Values.networkPolicy.apiIngressFrom | default list)) 0) }}
+
+WARNING: `networkPolicy.allowAllApiIngress=true` or empty `apiIngressFrom` permits ingress to `findline-api` port {{ .Values.config.serverPort }}
+from all sources. Scope `networkPolicy.apiIngressFrom` to your ingress controller or gateway pods in production.
+{{- end }}
+{{- if and .Values.elasticsearch.enabled .Values.elasticsearch.sysctlInitContainer.enabled }}
+
+WARNING: `elasticsearch.sysctlInitContainer.enabled=true` runs a privileged root initContainer that
+violates Kubernetes Pod Security Standards (`restricted` and `baseline`). For production clusters,
+configure `vm.max_map_count=262144` on worker nodes and keep `sysctlInitContainer.enabled=false`.
+{{- end }}
+{{- if and .Values.elasticsearch.enabled .Values.elasticsearch.security.enabled (not .Values.elasticsearch.security.httpTls.enabled) }}
+
+WARNING: `elasticsearch.security.httpTls.enabled=false` transmits Elasticsearch HTTP traffic in cleartext.
+Enable `elasticsearch.security.httpTls` with a TLS Secret in production environments.
+{{- end }}

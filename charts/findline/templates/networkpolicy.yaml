@@ -1,0 +1,268 @@
+{{- if .Values.networkPolicy.enabled }}
+{{- $isEsMultiNode := include "findline.elasticsearchMultiNode" . -}}
+{{- $dnsPort := int (.Values.networkPolicy.dnsPort | default 53) -}}
+{{- $dnsNsSel := dict "matchLabels" (dict "kubernetes.io/metadata.name" "kube-system") -}}
+{{- if hasKey .Values.networkPolicy "dnsNamespaceSelector" -}}
+  {{- $dnsNsSel = .Values.networkPolicy.dnsNamespaceSelector -}}
+{{- end -}}
+{{- $dnsPodSel := dict "matchLabels" (dict "k8s-app" "kube-dns") -}}
+{{- if hasKey .Values.networkPolicy "dnsPodSelector" -}}
+  {{- $dnsPodSel = .Values.networkPolicy.dnsPodSelector -}}
+{{- end -}}
+{{- if .Values.elasticsearch.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "findline.elasticsearchFullname" . | quote }}
+  labels:
+    {{- include "findline.elasticsearchLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "findline.elasticsearchSelectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "findline.apiSelectorLabels" . | nindent 14 }}
+        {{- if .Values.elasticsearch.bootstrapTemplates.enabled }}
+        - podSelector:
+            matchLabels:
+              {{- include "findline.esBootstrapSelectorLabels" . | nindent 14 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: http
+    {{- if $isEsMultiNode }}
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "findline.elasticsearchSelectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: transport
+    {{- end }}
+  egress:
+    {{- if $isEsMultiNode }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "findline.elasticsearchSelectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: transport
+    - to:
+        - namespaceSelector:
+            {{- toYaml $dnsNsSel | nindent 12 }}
+          podSelector:
+            {{- toYaml $dnsPodSel | nindent 12 }}
+      ports:
+        - protocol: UDP
+          port: {{ $dnsPort }}
+        - protocol: TCP
+          port: {{ $dnsPort }}
+    {{- else }}
+    []
+    {{- end }}
+---
+{{- end }}
+{{- if .Values.elasticsearch.bootstrapTemplates.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "findline.esBootstrapFullname" . | quote }}
+  labels:
+    {{- include "findline.esBootstrapLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "findline.esBootstrapSelectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress: []
+  egress:
+    {{- if .Values.elasticsearch.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "findline.elasticsearchSelectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: http
+    {{- else if .Values.elasticsearch.externalUrl }}
+    {{- $esPorts := splitList "," (include "findline.externalElasticsearchPorts" .) }}
+    - to:
+        {{- range (.Values.networkPolicy.externalElasticsearchCIDRs | default list) }}
+        {{- $cidr := . }}
+        {{- $excepts := $.Values.networkPolicy.externalElasticsearchExceptCIDRs | default list }}
+        {{- if and (or (eq $cidr "0.0.0.0/0") (eq $cidr "128.0.0.0/1") (eq $cidr "169.254.0.0/16")) (not (has "169.254.169.254/32" $excepts)) }}
+        {{- $excepts = append $excepts "169.254.169.254/32" }}
+        {{- end }}
+        {{- if and (eq $cidr "::/0") (not (has "fd00:ec2::254/128" $excepts)) }}
+        {{- $excepts = append $excepts "fd00:ec2::254/128" }}
+        {{- end }}
+        - ipBlock:
+            cidr: {{ $cidr | quote }}
+            {{- if gt (len $excepts) 0 }}
+            except:
+              {{- range $excepts }}
+              - {{ . | quote }}
+              {{- end }}
+            {{- end }}
+        {{- end }}
+        {{- with .Values.networkPolicy.externalElasticsearchTo }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        {{- range $esPorts }}
+        - protocol: TCP
+          port: {{ atoi . }}
+        {{- end }}
+    {{- end }}
+    - to:
+        - namespaceSelector:
+            {{- toYaml $dnsNsSel | nindent 12 }}
+          podSelector:
+            {{- toYaml $dnsPodSel | nindent 12 }}
+      ports:
+        - protocol: UDP
+          port: {{ $dnsPort }}
+        - protocol: TCP
+          port: {{ $dnsPort }}
+---
+{{- end }}
+{{- if .Values.postgresql.enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "findline.postgresFullname" . | quote }}
+  labels:
+    {{- include "findline.postgresLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "findline.postgresSelectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "findline.apiSelectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: postgresql
+  egress: []
+---
+{{- end }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "findline.apiFullname" . | quote }}
+  labels:
+    {{- include "findline.apiLabels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "findline.apiSelectorLabels" . | nindent 6 }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - ports:
+        - protocol: TCP
+          port: http
+      {{- if not .Values.networkPolicy.allowAllApiIngress }}
+      from:
+        {{- toYaml .Values.networkPolicy.apiIngressFrom | nindent 8 }}
+      {{- end }}
+  egress:
+    {{- if .Values.elasticsearch.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "findline.elasticsearchSelectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: http
+    {{- else if .Values.elasticsearch.externalUrl }}
+    {{- $esPorts := splitList "," (include "findline.externalElasticsearchPorts" .) }}
+    - to:
+        {{- range (.Values.networkPolicy.externalElasticsearchCIDRs | default list) }}
+        {{- $cidr := . }}
+        {{- $excepts := $.Values.networkPolicy.externalElasticsearchExceptCIDRs | default list }}
+        {{- if and (or (eq $cidr "0.0.0.0/0") (eq $cidr "128.0.0.0/1") (eq $cidr "169.254.0.0/16")) (not (has "169.254.169.254/32" $excepts)) }}
+        {{- $excepts = append $excepts "169.254.169.254/32" }}
+        {{- end }}
+        {{- if and (eq $cidr "::/0") (not (has "fd00:ec2::254/128" $excepts)) }}
+        {{- $excepts = append $excepts "fd00:ec2::254/128" }}
+        {{- end }}
+        - ipBlock:
+            cidr: {{ $cidr | quote }}
+            {{- if gt (len $excepts) 0 }}
+            except:
+              {{- range $excepts }}
+              - {{ . | quote }}
+              {{- end }}
+            {{- end }}
+        {{- end }}
+        {{- with .Values.networkPolicy.externalElasticsearchTo }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        {{- range $esPorts }}
+        - protocol: TCP
+          port: {{ atoi . }}
+        {{- end }}
+    {{- end }}
+    {{- if .Values.postgresql.enabled }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "findline.postgresSelectorLabels" . | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: postgresql
+    {{- else }}
+    - to:
+        {{- range (.Values.networkPolicy.externalPostgresqlCIDRs | default list) }}
+        {{- $cidr := . }}
+        {{- $excepts := $.Values.networkPolicy.externalPostgresqlExceptCIDRs | default list }}
+        {{- if and (or (eq $cidr "0.0.0.0/0") (eq $cidr "128.0.0.0/1") (eq $cidr "169.254.0.0/16")) (not (has "169.254.169.254/32" $excepts)) }}
+        {{- $excepts = append $excepts "169.254.169.254/32" }}
+        {{- end }}
+        {{- if and (eq $cidr "::/0") (not (has "fd00:ec2::254/128" $excepts)) }}
+        {{- $excepts = append $excepts "fd00:ec2::254/128" }}
+        {{- end }}
+        - ipBlock:
+            cidr: {{ $cidr | quote }}
+            {{- if gt (len $excepts) 0 }}
+            except:
+              {{- range $excepts }}
+              - {{ . | quote }}
+              {{- end }}
+            {{- end }}
+        {{- end }}
+        {{- with .Values.networkPolicy.externalPostgresqlTo }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      ports:
+        - protocol: TCP
+          port: {{ int (.Values.postgresql.external.port | default 5432) }}
+    {{- end }}
+    - to:
+        - namespaceSelector:
+            {{- toYaml $dnsNsSel | nindent 12 }}
+          podSelector:
+            {{- toYaml $dnsPodSel | nindent 12 }}
+      ports:
+        - protocol: UDP
+          port: {{ $dnsPort }}
+        - protocol: TCP
+          port: {{ $dnsPort }}
+{{- end }}

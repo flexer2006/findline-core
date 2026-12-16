@@ -1,0 +1,248 @@
+{{- if .Values.postgresql.enabled }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "findline.postgresFullname" . | quote }}
+  labels:
+    {{- include "findline.postgresLabels" . | nindent 4 }}
+spec:
+  serviceName: {{ include "findline.postgresHeadlessFullname" . | quote }}
+  replicas: 1
+  {{- if and .Values.postgresql.persistence.enabled .Values.postgresql.persistence.retentionPolicy }}
+  persistentVolumeClaimRetentionPolicy:
+    whenDeleted: {{ .Values.postgresql.persistence.retentionPolicy.whenDeleted | default "Retain" }}
+    whenScaled: {{ .Values.postgresql.persistence.retentionPolicy.whenScaled | default "Retain" }}
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "findline.postgresSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.postgresql.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "findline.postgresLabels" . | nindent 8 }}
+        {{- with .Values.postgresql.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "findline.postgresServiceAccountName" . | quote }}
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if .Values.postgresql.priorityClassName }}
+      priorityClassName: {{ .Values.postgresql.priorityClassName | quote }}
+      {{- end }}
+      terminationGracePeriodSeconds: {{ .Values.postgresql.terminationGracePeriodSeconds | default 60 }}
+      securityContext:
+        {{- include "findline.renderPodSecurityContext" .Values.postgresql.podSecurityContext | nindent 8 }}
+      {{- with .Values.postgresql.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.postgresql.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.postgresql.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- if (.Values.postgresql.tls).enabled }}
+      {{- $pgCaFile := (.Values.postgresql.tls).caCertFile | default "ca.crt" }}
+      {{- $pgCertFile := (.Values.postgresql.tls).certFile | default "tls.crt" }}
+      {{- $pgKeyFile := (.Values.postgresql.tls).keyFile | default "tls.key" }}
+      initContainers:
+        - name: init-tls
+          image: {{ include "findline.image" (dict "image" .Values.postgresql.image) | quote }}
+          imagePullPolicy: {{ .Values.postgresql.image.pullPolicy }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          command:
+            - sh
+            - -ec
+            - |
+              mkdir -p /var/run/postgresql/tls
+              cp "/etc/postgresql/tls-src/{{ $pgCaFile }}" "/var/run/postgresql/tls/{{ $pgCaFile }}"
+              cp "/etc/postgresql/tls-src/{{ $pgCertFile }}" "/var/run/postgresql/tls/{{ $pgCertFile }}"
+              cp "/etc/postgresql/tls-src/{{ $pgKeyFile }}" "/var/run/postgresql/tls/{{ $pgKeyFile }}"
+              chmod 0644 "/var/run/postgresql/tls/{{ $pgCaFile }}" "/var/run/postgresql/tls/{{ $pgCertFile }}"
+              chmod 0600 "/var/run/postgresql/tls/{{ $pgKeyFile }}"
+          resources:
+            requests:
+              cpu: "10m"
+              memory: "16Mi"
+            limits:
+              cpu: "100m"
+              memory: "64Mi"
+          volumeMounts:
+            - name: pg-tls-src
+              mountPath: /etc/postgresql/tls-src
+              readOnly: true
+            - name: run
+              mountPath: /var/run/postgresql
+      {{- end }}
+      containers:
+        - name: postgresql
+          image: {{ include "findline.image" (dict "image" .Values.postgresql.image) | quote }}
+          imagePullPolicy: {{ .Values.postgresql.image.pullPolicy }}
+          args:
+            - "-c"
+            - {{ printf "max_connections=%d" (int .Values.postgresql.config.maxConnections) | quote }}
+            - "-c"
+            - {{ printf "shared_buffers=%s" .Values.postgresql.config.sharedBuffers | quote }}
+            - "-c"
+            - {{ printf "work_mem=%s" .Values.postgresql.config.workMem | quote }}
+            {{- if (.Values.postgresql.tls).enabled }}
+            - "-c"
+            - "ssl=on"
+            - "-c"
+            - {{ printf "ssl_cert_file=/var/run/postgresql/tls/%s" ((.Values.postgresql.tls).certFile | default "tls.crt") | quote }}
+            - "-c"
+            - {{ printf "ssl_key_file=/var/run/postgresql/tls/%s" ((.Values.postgresql.tls).keyFile | default "tls.key") | quote }}
+            - "-c"
+            - {{ printf "ssl_ca_file=/var/run/postgresql/tls/%s" ((.Values.postgresql.tls).caCertFile | default "ca.crt") | quote }}
+            {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: {{ .Values.postgresql.securityContext.allowPrivilegeEscalation }}
+            readOnlyRootFilesystem: {{ .Values.postgresql.securityContext.readOnlyRootFilesystem }}
+            capabilities:
+              drop:
+                {{- toYaml .Values.postgresql.securityContext.capabilities.drop | nindent 16 }}
+          ports:
+            - name: postgresql
+              containerPort: 5432
+              protocol: TCP
+          env:
+            - name: POSTGRES_DB
+              value: {{ .Values.postgresql.auth.database | quote }}
+            - name: POSTGRES_USER
+              value: {{ .Values.postgresql.auth.username | quote }}
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "findline.secretName" . | quote }}
+                  key: POSTGRES_PASSWORD
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          resources:
+            requests:
+              cpu: {{ .Values.postgresql.resources.requests.cpu | quote }}
+              memory: {{ .Values.postgresql.resources.requests.memory | quote }}
+            limits:
+              cpu: {{ .Values.postgresql.resources.limits.cpu | quote }}
+              memory: {{ .Values.postgresql.resources.limits.memory | quote }}
+          startupProbe:
+            exec:
+              command:
+                - pg_isready
+                - -h
+                - 127.0.0.1
+                - -p
+                - "5432"
+                - -U
+                - {{ .Values.postgresql.auth.username | quote }}
+                - -d
+                - {{ .Values.postgresql.auth.database | quote }}
+            initialDelaySeconds: {{ .Values.postgresql.probes.startup.initialDelaySeconds }}
+            periodSeconds: {{ .Values.postgresql.probes.startup.periodSeconds }}
+            timeoutSeconds: {{ .Values.postgresql.probes.startup.timeoutSeconds }}
+            failureThreshold: {{ .Values.postgresql.probes.startup.failureThreshold }}
+          livenessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -h
+                - 127.0.0.1
+                - -p
+                - "5432"
+                - -U
+                - {{ .Values.postgresql.auth.username | quote }}
+                - -d
+                - {{ .Values.postgresql.auth.database | quote }}
+            initialDelaySeconds: {{ .Values.postgresql.probes.liveness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.postgresql.probes.liveness.periodSeconds }}
+            timeoutSeconds: {{ .Values.postgresql.probes.liveness.timeoutSeconds }}
+            failureThreshold: {{ .Values.postgresql.probes.liveness.failureThreshold }}
+          readinessProbe:
+            exec:
+              command:
+                - pg_isready
+                - -h
+                - 127.0.0.1
+                - -p
+                - "5432"
+                - -U
+                - {{ .Values.postgresql.auth.username | quote }}
+                - -d
+                - {{ .Values.postgresql.auth.database | quote }}
+            initialDelaySeconds: {{ .Values.postgresql.probes.readiness.initialDelaySeconds }}
+            periodSeconds: {{ .Values.postgresql.probes.readiness.periodSeconds }}
+            timeoutSeconds: {{ .Values.postgresql.probes.readiness.timeoutSeconds }}
+            failureThreshold: {{ .Values.postgresql.probes.readiness.failureThreshold }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: run
+              mountPath: /var/run/postgresql
+            - name: tmp
+              mountPath: /tmp
+            {{- if .Values.postgresql.initSchema.enabled }}
+            - name: initdb
+              mountPath: /docker-entrypoint-initdb.d
+              readOnly: true
+            {{- end }}
+      volumes:
+        - name: run
+          emptyDir:
+            sizeLimit: {{ (.Values.postgresql.emptyDirSizeLimits).run | default "32Mi" }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ (.Values.postgresql.emptyDirSizeLimits).tmp | default "64Mi" }}
+        {{- if .Values.postgresql.initSchema.enabled }}
+        - name: initdb
+          configMap:
+            name: {{ printf "%s-initdb" (include "findline.postgresFullname" .) | trunc 63 | trimSuffix "-" | quote }}
+            defaultMode: 292
+        {{- end }}
+        {{- if (.Values.postgresql.tls).enabled }}
+        - name: pg-tls-src
+          secret:
+            secretName: {{ (.Values.postgresql.tls).existingSecret | quote }}
+            defaultMode: 288
+        {{- end }}
+        {{- if not .Values.postgresql.persistence.enabled }}
+        - name: data
+          emptyDir:
+            sizeLimit: {{ .Values.postgresql.persistence.size }}
+        {{- end }}
+  {{- if .Values.postgresql.persistence.enabled }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+        labels:
+          {{- include "findline.postgresLabels" . | nindent 10 }}
+      spec:
+        accessModes:
+          {{- toYaml (.Values.postgresql.persistence.accessModes | default (list "ReadWriteOnce")) | nindent 10 }}
+        {{- if .Values.postgresql.persistence.storageClass }}
+        {{- if eq .Values.postgresql.persistence.storageClass "-" }}
+        storageClassName: ""
+        {{- else }}
+        storageClassName: {{ .Values.postgresql.persistence.storageClass | quote }}
+        {{- end }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.postgresql.persistence.size }}
+  {{- end }}
+{{- end }}
