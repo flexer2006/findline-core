@@ -127,6 +127,63 @@ func TestAppendBulkEvent_SchemaAndRoutingAlignment(t *testing.T) {
 	}
 }
 
+func TestQuoteEventID_AndAppendBulkEventFallback(t *testing.T) {
+	t.Parallel()
+	id := uuid.New()
+	evt, err := domain.ParseEventJSON([]byte(makeValidEventJSON(id, testTimestamp01)))
+	if err != nil {
+		t.Fatalf("ParseEventJSON failed: %v", err)
+	}
+
+	cases := [...]struct {
+		name     string
+		rawID    string
+		wantFast bool
+	}{
+		{name: "canonical 36-byte UUID uses fast path", rawID: id.String(), wantFast: true},
+		{name: "oversized eventID (>=37 bytes) falls back without panic", rawID: strings.Repeat("a", uuidTextLen+5), wantFast: false},
+		{name: "quote and backslash eventID escaped safely", rawID: `tok"quoted\id`, wantFast: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var idBuf [uuidTextLen + 2]byte
+			quoted, ok := quoteEventID(&idBuf, []byte(tc.rawID))
+			if ok != tc.wantFast {
+				t.Fatalf("quoteEventID ok = %v, want %v", ok, tc.wantFast)
+			}
+			if ok && string(quoted) != `"`+tc.rawID+`"` {
+				t.Errorf("quoted = %q, want %q", quoted, `"`+tc.rawID+`"`)
+			}
+
+			bs := getBulkScratch(1)
+			defer putBulkScratch(bs)
+			if appendErr := appendBulkEvent(&bs.buf, bs.enc, evt, []byte(tc.rawID), []byte(`"`+testTimestamp02+`"`)); appendErr != nil {
+				t.Fatalf("appendBulkEvent failed: %v", appendErr)
+			}
+			lines := strings.Split(strings.TrimSuffix(bs.buf.String(), "\n"), "\n")
+			if len(lines) != 2 {
+				t.Fatalf("expected 2 NDJSON lines, got %d: %q", len(lines), bs.buf.String())
+			}
+			var action map[string]map[string]string
+			if aErr := jsonv2.Unmarshal([]byte(lines[0]), &action); aErr != nil {
+				t.Fatalf("action JSON invalid: %v (%s)", aErr, lines[0])
+			}
+			if action[bulkActionCreate]["_id"] != tc.rawID {
+				t.Errorf("action _id = %q, want %q", action[bulkActionCreate]["_id"], tc.rawID)
+			}
+			var doc map[string]any
+			if dErr := jsonv2.Unmarshal([]byte(lines[1]), &doc); dErr != nil {
+				t.Fatalf("doc JSON invalid: %v (%s)", dErr, lines[1])
+			}
+			if doc["event_id"] != tc.rawID {
+				t.Errorf("doc event_id = %v, want %q", doc["event_id"], tc.rawID)
+			}
+		})
+	}
+}
+
 func TestExecuteBulk_Errors(t *testing.T) {
 	t.Parallel()
 

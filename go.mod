@@ -6,7 +6,7 @@ require (
 	github.com/elastic/elastic-transport-go/v8 v8.11.0
 	github.com/elastic/go-elasticsearch/v9 v9.6.0
 	github.com/go-chi/chi/v5 v5.5.1-0.20261018133412-04f7f55a7b5d
-	github.com/jackc/pgx/v5 v5.13.0
+	github.com/jackc/pgx/v5 v5.14.1
 	go.uber.org/config v1.4.1
 	go.uber.org/fx v1.24.0
 	go.uber.org/goleak v1.3.0

@@ -272,11 +272,17 @@ func TestConfig_ValidationFailures(t *testing.T) {
 		{name: "invalid server port negative", modifyFn: func(c *Config) { c.Server.Port = -1 }, wantError: "server.port"},
 		{name: "invalid server port above max", modifyFn: func(c *Config) { c.Server.Port = maxTCPPort + 1 }, wantError: "server.port"},
 		{name: "invalid server startup_timeout", modifyFn: func(c *Config) { c.Server.StartupTimeout = 0 }, wantError: "server.startup_timeout"},
+		{name: "invalid server shutdown_timeout", modifyFn: func(c *Config) { c.Server.ShutdownTimeout = 0 }, wantError: "server.shutdown_timeout"},
 		{name: "invalid server read_header_timeout", modifyFn: func(c *Config) { c.Server.ReadHeaderTimeout = 0 }, wantError: "server.read_header_timeout"},
 		{name: "invalid server idle_timeout", modifyFn: func(c *Config) { c.Server.IdleTimeout = 0 }, wantError: "server.idle_timeout"},
+		{name: "invalid server readiness_timeout", modifyFn: func(c *Config) { c.Server.ReadinessTimeout = 0 }, wantError: "server.readiness_timeout"},
 		{name: "empty postgres dsn", modifyFn: func(c *Config) { c.Postgres.DSN = "" }, wantError: "postgres.dsn"},
+		{name: "invalid postgres dsn url syntax", modifyFn: func(c *Config) { c.Postgres.DSN = "://bad%zz" }, wantError: "postgres.dsn"},
 		{name: "invalid postgres dsn scheme", modifyFn: func(c *Config) { c.Postgres.DSN = "http://h01.synth.invalid:5432/db" }, wantError: "postgres.dsn"},
 		{name: "invalid postgres dsn missing host", modifyFn: func(c *Config) { c.Postgres.DSN = "postgres:///tok_db01" }, wantError: "postgres.dsn"},
+		{name: "postgres max_conns zero", modifyFn: func(c *Config) { c.Postgres.MaxConns = 0 }, wantError: "postgres.max_conns"},
+		{name: "postgres min_conns negative", modifyFn: func(c *Config) { c.Postgres.MinConns = -1 }, wantError: "postgres.min_conns"},
+		{name: "postgres min_conns exceeds max_conns", modifyFn: func(c *Config) { c.Postgres.MinConns = c.Postgres.MaxConns + 1 }, wantError: "postgres.min_conns"},
 		{name: "postgres max_conn_lifetime zero", modifyFn: func(c *Config) { c.Postgres.MaxConnLifetime = 0 }, wantError: "postgres.max_conn_lifetime"},
 		{name: "postgres max_conn_idle_time zero", modifyFn: func(c *Config) { c.Postgres.MaxConnIdleTime = 0 }, wantError: "postgres.max_conn_idle_time"},
 		{name: "postgres idle exceeds lifetime", modifyFn: func(c *Config) { c.Postgres.MaxConnIdleTime = 2 * time.Hour }, wantError: "postgres.max_conn_idle_time"},
@@ -286,17 +292,32 @@ func TestConfig_ValidationFailures(t *testing.T) {
 		{name: "invalid elasticsearch scheme", modifyFn: func(c *Config) { c.Elasticsearch.Addresses = []string{"ftp://h01.synth.invalid:9200"} }, wantError: "elasticsearch.addresses"},
 		{name: "invalid elasticsearch empty host", modifyFn: func(c *Config) { c.Elasticsearch.Addresses = []string{"http://"} }, wantError: "elasticsearch.addresses"},
 		{name: "blank elasticsearch ca_cert_file", modifyFn: func(c *Config) { c.Elasticsearch.CACertFile = "   " }, wantError: "elasticsearch.ca_cert_file"},
+		{name: "elasticsearch timeout zero", modifyFn: func(c *Config) { c.Elasticsearch.Timeout = 0 }, wantError: "elasticsearch.timeout"},
+		{name: "elasticsearch timeout > 5s", modifyFn: func(c *Config) { c.Elasticsearch.Timeout = maxElasticsearchTimeout + time.Millisecond }, wantError: "elasticsearch.timeout"},
 		{name: "search max_query_length > 1024", modifyFn: func(c *Config) { c.SearchLimits.MaxQueryLength = maxSearchQueryLength + 1 }, wantError: "search_limits.max_query_length"},
+		{name: "search default_page_size zero", modifyFn: func(c *Config) { c.SearchLimits.DefaultPageSize = 0 }, wantError: "search_limits.default_page_size"},
+		{name: "search default_page_size > max_page_size", modifyFn: func(c *Config) { c.SearchLimits.DefaultPageSize = c.SearchLimits.MaxPageSize + 1 }, wantError: "search_limits.default_page_size"},
 		{name: "search max_page_size > 100", modifyFn: func(c *Config) { c.SearchLimits.MaxPageSize = maxSearchPageSize + 1 }, wantError: "search_limits.max_page_size"},
+		{name: "search max_facet_buckets zero", modifyFn: func(c *Config) { c.SearchLimits.MaxFacetBuckets = 0 }, wantError: "search_limits.max_facet_buckets"},
+		{name: "search max_timeline_buckets zero", modifyFn: func(c *Config) { c.SearchLimits.MaxTimelineBuckets = 0 }, wantError: "search_limits.max_timeline_buckets"},
 		{name: "search query_timeout > 3000ms", modifyFn: func(c *Config) { c.SearchLimits.QueryTimeout = 5 * time.Second }, wantError: "search_limits.query_timeout"},
+		{name: "ingest max_batch_items zero", modifyFn: func(c *Config) { c.IngestLimits.MaxBatchItems = 0 }, wantError: "ingest_limits.max_batch_items"},
+		{name: "ingest max_batch_bytes zero", modifyFn: func(c *Config) { c.IngestLimits.MaxBatchBytes = 0 }, wantError: "ingest_limits.max_batch_bytes"},
 		{name: "ingest max_message_length > 64KiB", modifyFn: func(c *Config) { c.IngestLimits.MaxMessageLength = maxIngestMessageLength + 1 }, wantError: "ingest_limits.max_message_length"},
 		{name: "ingest max_payload_properties > 50", modifyFn: func(c *Config) { c.IngestLimits.MaxPayloadProperties = maxPayloadProperties + 1 }, wantError: "ingest_limits.max_payload_properties"},
+		{name: "ingest request_timeout zero", modifyFn: func(c *Config) { c.IngestLimits.RequestTimeout = 0 }, wantError: "ingest_limits.request_timeout"},
 		{name: "empty security subject_header", modifyFn: func(c *Config) { c.Security.SubjectHeader = "" }, wantError: "security.subject_header"},
 		{name: "empty security cursor_hmac_secret", modifyFn: func(c *Config) { c.Security.CursorHMACSecret = "" }, wantError: "security.cursor_hmac_secret"},
 		{name: "blank security cursor_hmac_secret", modifyFn: func(c *Config) { c.Security.CursorHMACSecret = strings.Repeat(" ", 40) }, wantError: "must not be empty"},
-		{name: "short security cursor_hmac_secret", modifyFn: func(c *Config) { c.Security.CursorHMACSecret = "tok_short_key" }, wantError: "at least 32 bytes"},
-		{name: "low entropy security cursor_hmac_secret", modifyFn: func(c *Config) { c.Security.CursorHMACSecret = strings.Repeat("ab", 20) }, wantError: "insufficient entropy"},
+		{name: "short security cursor_hmac_secret 31 bytes", modifyFn: func(c *Config) { c.Security.CursorHMACSecret = strings.Repeat("abcdefgh", 4)[:minCursorSecretBytes-1] }, wantError: "at least 32 bytes"},
+		{name: "low entropy security cursor_hmac_secret 7 distinct bytes", modifyFn: func(c *Config) { c.Security.CursorHMACSecret = strings.Repeat("abcdefg", 5)[:minCursorSecretBytes] }, wantError: "insufficient entropy"},
 		{name: "placeholder security cursor_hmac_secret", modifyFn: func(c *Config) { c.Security.CursorHMACSecret = "default-insecure-placeholder-value-for-test-only" }, wantError: "insecure placeholder"},
+		{name: "security cursor_lifetime zero", modifyFn: func(c *Config) { c.Security.CursorLifetime = 0 }, wantError: "security.cursor_lifetime"},
+		{name: "security pit_keep_alive zero", modifyFn: func(c *Config) { c.Security.PITKeepAlive = 0 }, wantError: "security.pit_keep_alive"},
+		{name: "security pit_keep_alive > 5m", modifyFn: func(c *Config) {
+			c.Security.CursorLifetime = 10 * time.Minute
+			c.Security.PITKeepAlive = maxPITKeepAlive + time.Second
+		}, wantError: "security.pit_keep_alive"},
 		{name: "pit_keep_alive exceeds cursor_lifetime", modifyFn: func(c *Config) { c.Security.CursorLifetime = time.Minute; c.Security.PITKeepAlive = 2 * time.Minute }, wantError: "security.pit_keep_alive"},
 	}
 
@@ -447,4 +468,45 @@ func TestLoadServerTimeouts(t *testing.T) {
 			t.Errorf("ShutdownTimeout = %v, want %v", srv.ShutdownTimeout, DefaultShutdownTimeout)
 		}
 	})
+}
+
+func TestConfig_ValidationExactBoundaries(t *testing.T) {
+	t.Parallel()
+
+	cfg := Default()
+	cfg.Server.Port = maxTCPPort
+	cfg.Postgres.MinConns = cfg.Postgres.MaxConns
+	cfg.Postgres.MaxConnIdleTime = cfg.Postgres.MaxConnLifetime
+	cfg.Postgres.StatementTimeout = maxPostgresStatementTimeout
+	cfg.Elasticsearch.Timeout = maxElasticsearchTimeout
+	cfg.SearchLimits.MaxQueryLength = maxSearchQueryLength
+	cfg.SearchLimits.MaxPageSize = maxSearchPageSize
+	cfg.SearchLimits.DefaultPageSize = maxSearchPageSize
+	cfg.SearchLimits.MaxFacetBuckets = maxFacetBuckets
+	cfg.SearchLimits.MaxTimelineBuckets = maxTimelineBuckets
+	cfg.SearchLimits.QueryTimeout = maxSearchQueryTimeout
+	cfg.IngestLimits.MaxBatchItems = maxIngestBatchItems
+	cfg.IngestLimits.MaxBatchBytes = maxIngestBatchBytes
+	cfg.IngestLimits.MaxMessageLength = maxIngestMessageLength
+	cfg.IngestLimits.MaxPayloadProperties = maxPayloadProperties
+	cfg.Security.CursorHMACSecret = strings.Repeat("abcdefgh", 4)
+	cfg.Security.CursorLifetime = maxPITKeepAlive
+	cfg.Security.PITKeepAlive = maxPITKeepAlive
+
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("exact inclusive boundaries should validate cleanly, got: %v", err)
+	}
+
+	cfg.Server.Port = 0
+	cfg.Postgres.MinConns = 0
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("zero port and min_conns should validate cleanly, got: %v", err)
+	}
+
+	cfg.Elasticsearch.Addresses = []string{"http://h01.synth.invalid:9200, https://h02.synth.invalid:9200"}
+	normalizeESAddresses(cfg)
+	wantAddrs := []string{"http://h01.synth.invalid:9200", "https://h02.synth.invalid:9200"}
+	if !slices.Equal(cfg.Elasticsearch.Addresses, wantAddrs) {
+		t.Fatalf("normalizeESAddresses = %v, want %v", cfg.Elasticsearch.Addresses, wantAddrs)
+	}
 }

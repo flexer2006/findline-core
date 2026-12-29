@@ -153,6 +153,13 @@ func TestCursorCodec_LifecycleAnd4StageVerification(t *testing.T) {
 		if !errors.Is(err, domain.ErrCursorExpired) {
 			t.Errorf("expected ErrCursorExpired, got %v", err)
 		}
+
+		if _, err = engine.verifyCursorAt(token, subjectID, scopeHash, payload.ExpiresAt); err != nil {
+			t.Errorf("cursor at exact ExpiresAt must be valid, got %v", err)
+		}
+		if _, err = engine.verifyCursorAt(token, subjectID, scopeHash, payload.ExpiresAt+1); !errors.Is(err, domain.ErrCursorExpired) {
+			t.Errorf("cursor at ExpiresAt+1 must return ErrCursorExpired, got %v", err)
+		}
 	})
 
 	t.Run("Stage 3: cross-user replay returns ErrCrossUserCursorReplay", func(t *testing.T) {
@@ -170,6 +177,18 @@ func TestCursorCodec_LifecycleAnd4StageVerification(t *testing.T) {
 		_, err = engine.VerifyCursor(token, "tok_s02", scopeHash)
 		if !errors.Is(err, domain.ErrCrossUserCursorReplay) {
 			t.Errorf("expected ErrCrossUserCursorReplay, got %v", err)
+		}
+
+		emptySubjToken, gErr := engine.GenerateCursor(new(CursorPayload{
+			PITID:     pitID,
+			SubjectID: "",
+			ScopeHash: scopeHash,
+		}))
+		if gErr != nil {
+			t.Fatalf("unexpected error: %v", gErr)
+		}
+		if _, err = engine.VerifyCursor(emptySubjToken, "", scopeHash); !errors.Is(err, domain.ErrCrossUserCursorReplay) {
+			t.Errorf("empty subject must return ErrCrossUserCursorReplay, got %v", err)
 		}
 	})
 
@@ -223,10 +242,6 @@ func TestCursorCodec_LifecycleAnd4StageVerification(t *testing.T) {
 			return base64.RawURLEncoding.EncodeToString(rawJSON) + cursorTokenSeparator + base64.RawURLEncoding.EncodeToString(sig)
 		}
 
-		exp := time.Now().Add(time.Minute).Unix()
-		unknownJSON := []byte(`{"pit_id":"tok_pit","subject_id":"tok_s01","scope_hash":"h","created_at":1,"expires_at":` +
-			strings.TrimSpace(time.Unix(exp, 0).Format("0")) + `}`)
-		_ = unknownJSON
 		badUnknown := signRaw([]byte(`{"pit_id":"tok_pit","subject_id":"tok_s01","scope_hash":"h","created_at":1,"expires_at":4102444800,"extra":"x"}`))
 		if _, err := engine.VerifyCursor(badUnknown, "tok_s01", "h"); !errors.Is(err, domain.ErrCursorInvalid) {
 			t.Errorf("expected ErrCursorInvalid on unknown field, got %v", err)
@@ -292,16 +307,16 @@ func TestCursorCodec_LifecycleAnd4StageVerification(t *testing.T) {
 		}
 	})
 
-	t.Run("decodeBase64URLInto handles standard and raw URL encoding", func(t *testing.T) {
+	t.Run("decodeBase64URL handles standard and raw URL encoding", func(t *testing.T) {
 		data := []byte("tok_b64_payload_01")
 		padded := base64.URLEncoding.EncodeToString(data)
 		raw := base64.RawURLEncoding.EncodeToString(data)
 
-		d1, err := decodeBase64URLInto(nil, padded)
+		d1, err := decodeBase64URL(padded)
 		if err != nil || !bytes.Equal(d1, data) {
 			t.Errorf("padded decode error: %v", err)
 		}
-		d2, err := decodeBase64URLInto(nil, raw)
+		d2, err := decodeBase64URL(raw)
 		if err != nil || !bytes.Equal(d2, data) {
 			t.Errorf("raw decode error: %v", err)
 		}

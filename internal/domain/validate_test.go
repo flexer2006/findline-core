@@ -73,6 +73,9 @@ func assertSchemaValidationErr(t *testing.T, err error) {
 	if strings.Contains(err.Error(), "%!w(") {
 		t.Errorf("error message contains malformed format directive: %q", err.Error())
 	}
+	if strings.Count(err.Error(), string(CodeSchemaValidation)) != 1 {
+		t.Errorf("error message must contain %s exactly once, got: %q", CodeSchemaValidation, err.Error())
+	}
 }
 
 func TestValidEventParsingAndRoundtrip(t *testing.T) {
@@ -200,6 +203,7 @@ func TestInvalidUUID(t *testing.T) {
 		"{" + testEventUUID + "}",
 		"urn:uuid:" + testEventUUID,
 		"018e2c34567870008000000000000001",
+		"018e2c34-5678-7000-8000-00000000000g",
 		testEventUUID + "-extra",
 	}
 
@@ -257,18 +261,26 @@ func TestPatternConstraints(t *testing.T) {
 		{"tenant_id", strings.Repeat("t", MaxIdentifierLength+1), true},
 
 		{"service", "", true},
+		{"service", "s", false},
+		{"service", strings.Repeat("s", maxServiceLen), false},
 		{"service", "Tok_Upper", true},
 		{"service", strings.Repeat("s", maxServiceLen+1), true},
 
 		{"event_code", "tok_lower", true},
 		{"event_code", "", true},
+		{"event_code", "E", false},
+		{"event_code", strings.Repeat("E", maxEventCodeLen), false},
 		{"event_code", strings.Repeat("E", maxEventCodeLen+1), true},
 
 		{"host", "", true},
+		{"host", "h", false},
+		{"host", strings.Repeat("h", maxHostLen), false},
 		{"host", "tok_underscore", true},
 		{"host", strings.Repeat("h", maxHostLen+1), true},
 
 		{"trace_id", "", true},
+		{"trace_id", "x", false},
+		{"trace_id", strings.Repeat("x", maxTraceIDLen), false},
 		{"trace_id", "tok.dot", true},
 		{"trace_id", strings.Repeat("x", maxTraceIDLen+1), true},
 	}
@@ -314,8 +326,10 @@ func TestMessageLengthConstraints(t *testing.T) {
 			t.Parallel()
 			b := mustMutateTestEventJSON(t, "message", tc.msg)
 			_, err := ParseEventJSON(b)
-			if (err != nil) != tc.wantErr {
-				t.Errorf("%s: err=%v, wantErr=%v", tc.name, err, tc.wantErr)
+			if tc.wantErr {
+				assertSchemaValidationErr(t, err)
+			} else if err != nil {
+				t.Errorf("%s: unexpected error: %v", tc.name, err)
 			}
 		})
 	}
@@ -348,8 +362,10 @@ func TestPayloadConstraints(t *testing.T) {
 			t.Parallel()
 			b := mustMutateTestEventJSON(t, "payload", tc.payload)
 			_, err := ParseEventJSON(b)
-			if (err != nil) != tc.wantErr {
-				t.Errorf("%s: err=%v, wantErr=%v", tc.name, err, tc.wantErr)
+			if tc.wantErr {
+				assertSchemaValidationErr(t, err)
+			} else if err != nil {
+				t.Errorf("%s: unexpected error: %v", tc.name, err)
 			}
 		})
 	}
@@ -358,12 +374,10 @@ func TestPayloadConstraints(t *testing.T) {
 func TestParseEventJSONWithLimits(t *testing.T) {
 	t.Parallel()
 	b := mustMutateTestEventJSON(t, "message", strings.Repeat("x", 20))
-	if _, err := ParseEventJSONWithLimits(b, 10, MaxPayloadProperties); err == nil {
-		t.Fatalf("expected custom maxMessageLength rejection, got nil")
-	}
-	if _, err := ParseEventJSONWithLimits([]byte(validTestEventJSON()), MaxMessageLength, 2); err == nil {
-		t.Fatalf("expected custom maxPayloadProperties rejection, got nil")
-	}
+	_, err := ParseEventJSONWithLimits(b, 10, MaxPayloadProperties)
+	assertSchemaValidationErr(t, err)
+	_, err = ParseEventJSONWithLimits([]byte(validTestEventJSON()), MaxMessageLength, 2)
+	assertSchemaValidationErr(t, err)
 }
 
 func TestParseEventJSON_FastAndEscapedEdgeCases(t *testing.T) {
@@ -435,6 +449,86 @@ func TestParseEventJSON_FastAndEscapedEdgeCases(t *testing.T) {
 		b := mustMutateTestEventJSON(t, "timestamp", "2001-02-29T00:00:00Z")
 		_, err := ParseEventJSON(b)
 		assertSchemaValidationErr(t, err)
+	})
+
+	t.Run("fast RFC3339Nano UTC date and frac boundaries", func(t *testing.T) {
+		t.Parallel()
+		cases := [...]struct {
+			ts       string
+			wantErr  bool
+			wantNano int
+		}{
+			{ts: "2000-02-29T00:00:00Z", wantErr: false},
+			{ts: "2024-02-29T00:00:00Z", wantErr: false},
+			{ts: "1900-02-29T00:00:00Z", wantErr: true},
+			{ts: "2001-02-29T00:00:00Z", wantErr: true},
+			{ts: "2024-04-30T00:00:00Z", wantErr: false},
+			{ts: "2024-04-31T00:00:00Z", wantErr: true},
+			{ts: "2024-01-01T24:00:00Z", wantErr: true},
+			{ts: "2024-13-01T00:00:00Z", wantErr: true},
+			{ts: "202a-01-01T00:00:00Z", wantErr: true},
+			{ts: "2024-01-01T00:00:00.Z", wantErr: true},
+			{ts: "2024-01-01T00:00:00.5Z", wantErr: false, wantNano: 500_000_000},
+			{ts: "2024-01-01T00:00:00.123456789Z", wantErr: false, wantNano: 123_456_789},
+			{ts: "2024-01-01T00:00:00.1234567890Z", wantErr: false, wantNano: 123_456_789},
+			{ts: "2024-01-01T00:00:00.12aZ", wantErr: true},
+		}
+		for _, tc := range cases {
+			b := mustMutateTestEventJSON(t, "timestamp", tc.ts)
+			evt, err := ParseEventJSON(b)
+			if tc.wantErr {
+				if err == nil {
+					t.Errorf("timestamp %q expected schema validation error, got nil", tc.ts)
+					continue
+				}
+				assertSchemaValidationErr(t, err)
+				continue
+			}
+			if err != nil {
+				t.Errorf("timestamp %q unexpected error: %v", tc.ts, err)
+				continue
+			}
+			if evt.Timestamp.Nanosecond() != tc.wantNano {
+				t.Errorf("timestamp %q nsec = %d, want %d", tc.ts, evt.Timestamp.Nanosecond(), tc.wantNano)
+			}
+		}
+	})
+
+	t.Run("payload null, non-object, and malformed JSON surface accurate errors", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range [...]struct {
+			name, payloadFrag string
+			forbidSubstr      string
+		}{
+			{name: "null payload", payloadFrag: `null`},
+			{name: "number payload", payloadFrag: `123`},
+			{name: "array payload", payloadFrag: `[]`},
+			{name: "truncated payload value", payloadFrag: `{"a":`, forbidSubstr: "non-scalar value"},
+			{name: "invalid token payload", payloadFrag: `undefined`, forbidSubstr: "payload must be a JSON object"},
+			{name: "invalid token payload property", payloadFrag: `{"a":undefined}`, forbidSubstr: "non-scalar value"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				t.Parallel()
+				raw := []byte(`{
+					"event_id": "` + testEventUUID + `",
+					"timestamp": "` + testEventTimestamp + `",
+					"logical_index_id": "` + testLogicalIndex + `",
+					"tenant_id": "` + testTenantID + `",
+					"service": "` + testService + `",
+					"severity": "INFO",
+					"event_code": "` + testEventCode + `",
+					"message": "` + testMessage + `",
+					"payload": ` + tc.payloadFrag + `,
+					"host": "` + testHost + `",
+					"trace_id": "` + testTraceID + `"
+				}`)
+				_, err := ParseEventJSON(raw)
+				assertSchemaValidationErr(t, err)
+				if tc.forbidSubstr != "" && strings.Contains(err.Error(), tc.forbidSubstr) {
+					t.Errorf("%s error masked syntax failure with %q: %v", tc.name, tc.forbidSubstr, err)
+				}
+			})
+		}
 	})
 
 	t.Run("duplicate event root field rejected", func(t *testing.T) {

@@ -20,6 +20,8 @@ import (
 
 	"github.com/elastic/go-elasticsearch/v9/esapi"
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/chi/v5/middleware"
+	"go.uber.org/zap"
 
 	"github.com/flexer2006/findline-core/internal/auth"
 	"github.com/flexer2006/findline-core/internal/config"
@@ -796,6 +798,150 @@ func TestRouter_ClientIPFromRemoteAddr(t *testing.T) {
 			if !ok || gotRemote != tc.remoteAddr {
 				t.Errorf("remote_addr = %q, want %q", gotRemote, tc.remoteAddr)
 			}
+			if reqID, hasID := fields["request_id"].(string); !hasID || reqID == "" {
+				t.Errorf("expected non-empty request_id field, got %v", fields["request_id"])
+			}
 		})
+	}
+}
+
+func TestRouter_Readiness_ClientCanceledReturns503(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		pg := new(mockPinger{delay: 5 * time.Second})
+		es := new(mockPinger{delay: 5 * time.Second})
+		mux := buildRouter(pg, es, nil, nil, config.Default(), platform.NopLogger(), nil)
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, routeReadyz, http.NoBody)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+
+		if rec.Code != http.StatusServiceUnavailable {
+			t.Fatalf("status = %d, want 503", rec.Code)
+		}
+		var resp readinessResponse
+		if err := jsonv2.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal readyz response: %v", err)
+		}
+		if resp.Status != probeStatusNotReady {
+			t.Errorf("status = %q, want %q", resp.Status, probeStatusNotReady)
+		}
+		if resp.Details[depNamePostgres] != context.Canceled.Error() || resp.Details[depNameElasticsearch] != context.Canceled.Error() {
+			t.Errorf("unexpected details: %v", resp.Details)
+		}
+
+		time.Sleep(config.DefaultReadinessTimeout)
+		synctest.Wait()
+	})
+}
+
+func TestZapLogFormatter_NewLogEntryBranches(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nil logger falls back to nop without panicking", func(t *testing.T) {
+		t.Parallel()
+		f := &zapLogFormatter{logger: nil}
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, routeHealthz, http.NoBody)
+		entry := f.NewLogEntry(req)
+		entry.Write(http.StatusOK, 0, nil, time.Millisecond, nil)
+		entry.Panic("tok_panic", []byte("stack"))
+	})
+
+	t.Run("subject_id, chi GetReqID fallback, and redactingCore parity on Write and Panic", func(t *testing.T) {
+		t.Parallel()
+		var buf bytes.Buffer
+		baseLogger, err := platform.NewLoggerWithOptions(platform.LogOptions{Writer: &buf, Level: "info"})
+		if err != nil {
+			t.Fatalf("NewLoggerWithOptions failed: %v", err)
+		}
+		logger := baseLogger.With(zap.String("password", "tok_secret_pw"), zap.String("api_key", "tok_secret_key"))
+
+		ctx := context.WithValue(t.Context(), middleware.RequestIDKey, "tok_chi_req_01")
+		ctx = platform.ContextWithSubjectID(ctx, testSubject01)
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, routePrefixV1+"/search", http.NoBody)
+		req.RemoteAddr = "198.51.100.5:4000"
+
+		f := &zapLogFormatter{logger: logger}
+		entry := f.NewLogEntry(req)
+		entry.Write(http.StatusCreated, 42, nil, 2*time.Millisecond, nil)
+		entry.Panic("tok_panic_val", []byte("tok_stack"))
+
+		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+		if len(lines) != 2 {
+			t.Fatalf("expected 2 log lines (access + panic), got %d:\n%s", len(lines), buf.String())
+		}
+		for i, wantMsg := range [...]string{"http_access", "http_panic_recovered"} {
+			var parsed map[string]any
+			if uErr := jsonv2.Unmarshal([]byte(lines[i]), &parsed); uErr != nil {
+				t.Fatalf("unmarshal line %d: %v", i, uErr)
+			}
+			if parsed["msg"] != wantMsg {
+				t.Errorf("line %d msg = %v, want %q", i, parsed["msg"], wantMsg)
+			}
+			if parsed["request_id"] != "tok_chi_req_01" {
+				t.Errorf("line %d request_id = %v, want tok_chi_req_01", i, parsed["request_id"])
+			}
+			if parsed["subject_id"] != testSubject01 {
+				t.Errorf("line %d subject_id = %v, want %s", i, parsed["subject_id"], testSubject01)
+			}
+			if parsed["password"] != platform.RedactedValue {
+				t.Errorf("line %d password = %v, want %q", i, parsed["password"], platform.RedactedValue)
+			}
+			if parsed["api_key"] != platform.RedactedValue {
+				t.Errorf("line %d api_key = %v, want %q", i, parsed["api_key"], platform.RedactedValue)
+			}
+		}
+	})
+
+	t.Run("platform request_id takes precedence over chi GetReqID", func(t *testing.T) {
+		t.Parallel()
+		var buf bytes.Buffer
+		logger, err := platform.NewLoggerWithOptions(platform.LogOptions{Writer: &buf, Level: "info"})
+		if err != nil {
+			t.Fatalf("NewLoggerWithOptions failed: %v", err)
+		}
+
+		ctx := context.WithValue(t.Context(), middleware.RequestIDKey, "tok_chi_req_02")
+		ctx = platform.ContextWithRequestID(ctx, "tok_plat_req_02")
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, routeHealthz, http.NoBody)
+
+		entry := (&zapLogFormatter{logger: logger}).NewLogEntry(req)
+		entry.Write(http.StatusOK, 10, nil, time.Millisecond, nil)
+
+		var parsed map[string]any
+		if uErr := jsonv2.Unmarshal(bytes.TrimSpace(buf.Bytes()), &parsed); uErr != nil {
+			t.Fatalf("unmarshal log line: %v", uErr)
+		}
+		if parsed["request_id"] != "tok_plat_req_02" {
+			t.Errorf("request_id = %v, want tok_plat_req_02", parsed["request_id"])
+		}
+		if _, hasSubj := parsed["subject_id"]; hasSubj {
+			t.Errorf("expected no subject_id when absent from ctx, got %v", parsed["subject_id"])
+		}
+	})
+}
+
+func BenchmarkProbeHealthz(b *testing.B) {
+	mux := buildRouter(new(mockPinger), new(mockPinger), nil, nil, config.Default(), platform.NopLogger(), nil)
+	req := httptest.NewRequestWithContext(b.Context(), http.MethodGet, routeHealthz, http.NoBody)
+	b.ReportAllocs()
+	for range b.N {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+	}
+}
+
+func BenchmarkRequestLogger(b *testing.B) {
+	logger, err := platform.NewLoggerWithOptions(platform.LogOptions{Writer: io.Discard, Level: "info"})
+	if err != nil {
+		b.Fatalf("NewLoggerWithOptions failed: %v", err)
+	}
+	mux := buildRouter(new(mockPinger), new(mockPinger), nil, nil, config.Default(), logger, nil)
+	req := httptest.NewRequestWithContext(b.Context(), http.MethodGet, routeHealthz, http.NoBody)
+	b.ReportAllocs()
+	for range b.N {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
 	}
 }

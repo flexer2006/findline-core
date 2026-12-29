@@ -35,6 +35,11 @@ func TestCgroup_ReadMemoryMax(t *testing.T) {
 		t.Fatalf("WriteFile failed: %v", err)
 	}
 
+	zeroFile := filepath.Join(tmpDir, "zero.max")
+	if err := os.WriteFile(zeroFile, []byte("0\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
 	tests := [...]struct {
 		errAssert func(t *testing.T, err error)
 		name      string
@@ -96,6 +101,17 @@ func TestCgroup_ReadMemoryMax(t *testing.T) {
 				}
 			},
 		},
+		{
+			name:      "zero memory limit rejected",
+			path:      zeroFile,
+			wantLimit: 0,
+			errAssert: func(t *testing.T, err error) {
+				t.Helper()
+				if err == nil {
+					t.Fatal("Expected error for zero limit, got nil")
+				}
+			},
+		},
 	}
 
 	for _, tc := range tests {
@@ -123,20 +139,23 @@ func TestCgroup_CalibrateMemoryLimitFrom(t *testing.T) {
 		t.Fatalf("WriteFile failed: %v", err)
 	}
 
+	badFile := filepath.Join(tmpDir, "bad.max")
+	if err := os.WriteFile(badFile, []byte("corrupt\n"), 0o600); err != nil {
+		t.Fatalf("WriteFile failed: %v", err)
+	}
+
 	tests := [...]struct {
 		setupEnv    func()
 		assertLimit func(t *testing.T, limit int64, err error)
 		name        string
 		path        string
 		ratio       float64
-		wantLimit   int64
 	}{
 		{
-			name:      "calibrated limit with 0.85 ratio",
-			setupEnv:  func() { t.Setenv("GOMEMLIMIT", "") },
-			path:      cgroupFile,
-			ratio:     0.85,
-			wantLimit: 850000000,
+			name:     "calibrated limit with 0.85 ratio",
+			setupEnv: func() { t.Setenv("GOMEMLIMIT", "") },
+			path:     cgroupFile,
+			ratio:    0.85,
 			assertLimit: func(t *testing.T, limit int64, err error) {
 				t.Helper()
 				if err != nil {
@@ -148,11 +167,10 @@ func TestCgroup_CalibrateMemoryLimitFrom(t *testing.T) {
 			},
 		},
 		{
-			name:      "explicit GOMEMLIMIT overrides cgroup",
-			setupEnv:  func() { t.Setenv("GOMEMLIMIT", "500MiB") },
-			path:      cgroupFile,
-			ratio:     0.85,
-			wantLimit: 0,
+			name:     "explicit GOMEMLIMIT overrides cgroup",
+			setupEnv: func() { t.Setenv("GOMEMLIMIT", "500MiB") },
+			path:     cgroupFile,
+			ratio:    0.85,
 			assertLimit: func(t *testing.T, limit int64, err error) {
 				t.Helper()
 				if err != nil {
@@ -164,11 +182,10 @@ func TestCgroup_CalibrateMemoryLimitFrom(t *testing.T) {
 			},
 		},
 		{
-			name:      "negative ratio falls back to default 0.85",
-			setupEnv:  func() { t.Setenv("GOMEMLIMIT", "") },
-			path:      cgroupFile,
-			ratio:     -0.1,
-			wantLimit: 850000000,
+			name:     "zero ratio falls back to default 0.85",
+			setupEnv: func() { t.Setenv("GOMEMLIMIT", "") },
+			path:     cgroupFile,
+			ratio:    0.0,
 			assertLimit: func(t *testing.T, limit int64, err error) {
 				t.Helper()
 				if err != nil || limit != 850000000 {
@@ -177,11 +194,10 @@ func TestCgroup_CalibrateMemoryLimitFrom(t *testing.T) {
 			},
 		},
 		{
-			name:      "NaN ratio falls back to default 0.85",
-			setupEnv:  func() { t.Setenv("GOMEMLIMIT", "") },
-			path:      cgroupFile,
-			ratio:     math.NaN(),
-			wantLimit: 850000000,
+			name:     "negative ratio falls back to default 0.85",
+			setupEnv: func() { t.Setenv("GOMEMLIMIT", "") },
+			path:     cgroupFile,
+			ratio:    -0.1,
 			assertLimit: func(t *testing.T, limit int64, err error) {
 				t.Helper()
 				if err != nil || limit != 850000000 {
@@ -190,11 +206,10 @@ func TestCgroup_CalibrateMemoryLimitFrom(t *testing.T) {
 			},
 		},
 		{
-			name:      "ratio >= 1.0 falls back to default 0.85",
-			setupEnv:  func() { t.Setenv("GOMEMLIMIT", "") },
-			path:      cgroupFile,
-			ratio:     1.0,
-			wantLimit: 850000000,
+			name:     "NaN ratio falls back to default 0.85",
+			setupEnv: func() { t.Setenv("GOMEMLIMIT", "") },
+			path:     cgroupFile,
+			ratio:    math.NaN(),
 			assertLimit: func(t *testing.T, limit int64, err error) {
 				t.Helper()
 				if err != nil || limit != 850000000 {
@@ -203,11 +218,22 @@ func TestCgroup_CalibrateMemoryLimitFrom(t *testing.T) {
 			},
 		},
 		{
-			name:      "non-existent cgroup path falls back cleanly",
-			setupEnv:  func() { t.Setenv("GOMEMLIMIT", "") },
-			path:      filepath.Join(tmpDir, "non_existent"),
-			ratio:     0.85,
-			wantLimit: 0,
+			name:     "ratio >= 1.0 falls back to default 0.85",
+			setupEnv: func() { t.Setenv("GOMEMLIMIT", "") },
+			path:     cgroupFile,
+			ratio:    1.0,
+			assertLimit: func(t *testing.T, limit int64, err error) {
+				t.Helper()
+				if err != nil || limit != 850000000 {
+					t.Fatalf("Expected fallback to 0.85 limit 850000000, got limit %d, err %v", limit, err)
+				}
+			},
+		},
+		{
+			name:     "non-existent cgroup path falls back cleanly",
+			setupEnv: func() { t.Setenv("GOMEMLIMIT", "") },
+			path:     filepath.Join(tmpDir, "non_existent"),
+			ratio:    0.85,
 			assertLimit: func(t *testing.T, limit int64, err error) {
 				t.Helper()
 				if err != nil {
@@ -219,11 +245,10 @@ func TestCgroup_CalibrateMemoryLimitFrom(t *testing.T) {
 			},
 		},
 		{
-			name:      "max unlimited cgroup falls back cleanly",
-			setupEnv:  func() { t.Setenv("GOMEMLIMIT", "") },
-			path:      maxFile,
-			ratio:     0.85,
-			wantLimit: 0,
+			name:     "max unlimited cgroup falls back cleanly",
+			setupEnv: func() { t.Setenv("GOMEMLIMIT", "") },
+			path:     maxFile,
+			ratio:    0.85,
 			assertLimit: func(t *testing.T, limit int64, err error) {
 				t.Helper()
 				if err != nil {
@@ -231,6 +256,18 @@ func TestCgroup_CalibrateMemoryLimitFrom(t *testing.T) {
 				}
 				if limit <= 0 {
 					t.Fatalf("Expected positive current limit, got %d", limit)
+				}
+			},
+		},
+		{
+			name:     "corrupt cgroup file returns error",
+			setupEnv: func() { t.Setenv("GOMEMLIMIT", "") },
+			path:     badFile,
+			ratio:    0.85,
+			assertLimit: func(t *testing.T, limit int64, err error) {
+				t.Helper()
+				if err == nil || limit != unsetMemoryLimit {
+					t.Fatalf("Expected error and -1 limit for corrupt file, got limit %d, err %v", limit, err)
 				}
 			},
 		},

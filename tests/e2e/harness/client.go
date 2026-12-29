@@ -83,12 +83,10 @@ func (c *Client) Do(req *http.Request) (_ *Response, err error) {
 	}), nil
 }
 
-func marshalBodyReader(body any, nilAsNoBody bool) (io.Reader, error) {
+func marshalBodyReader(body any) (io.Reader, error) {
 	switch b := body.(type) {
 	case nil:
-		if nilAsNoBody {
-			return http.NoBody, nil
-		}
+		return http.NoBody, nil
 	case string:
 		return strings.NewReader(b), nil
 	case []byte:
@@ -112,7 +110,7 @@ func (c *Client) Get(ctx context.Context, path string) (*Response, error) {
 }
 
 func (c *Client) Post(ctx context.Context, path string, body any, headers map[string]string) (*Response, error) {
-	bodyReader, err := marshalBodyReader(body, true)
+	bodyReader, err := marshalBodyReader(body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal request body: %w", err)
 	}
@@ -189,7 +187,7 @@ func (c *Client) DeleteWithQuery(ctx context.Context, path string, queryValues u
 }
 
 func (c *Client) DeletePIT(ctx context.Context, subjectID string, body any) (*Response, error) {
-	bodyReader, err := marshalBodyReader(body, true)
+	bodyReader, err := marshalBodyReader(body)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal delete PIT body: %w", err)
 	}

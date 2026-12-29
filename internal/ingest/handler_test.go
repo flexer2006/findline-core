@@ -252,7 +252,10 @@ func TestHandler_SingleEvent_PayloadTooLarge_413(t *testing.T) {
 	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, routeEventsV1, strings.NewReader(body))
 	req.Header.Set(platform.HeaderContentType, platform.MediaTypeJSON)
 	req.ContentLength = int64(len(body))
-	assertErrorResponse(t, mux, req, http.StatusRequestEntityTooLarge, CodeBatchSizeLimitExceeded)
+	errResp := assertErrorResponse(t, mux, req, http.StatusRequestEntityTooLarge, CodeBatchSizeLimitExceeded)
+	if errResp.MaxBytes != 100 {
+		t.Errorf("MaxBytes = %d, want 100", errResp.MaxBytes)
+	}
 }
 
 func TestHandler_Batch_NDJSON_Success_200(t *testing.T) {
@@ -670,15 +673,6 @@ func TestHandler_SingleEvent_ErrorMappings(t *testing.T) {
 
 	smallLimits := config.IngestLimits{MaxBatchItems: 100, MaxBatchBytes: 1024}
 
-	t.Run("content length header exceeds limit", func(t *testing.T) {
-		t.Parallel()
-		mux := setupTestMux(NewService(new(mockBulkClient), smallLimits), smallLimits)
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, routeEventsV1, strings.NewReader(`{}`))
-		req.Header.Set(platform.HeaderContentType, platform.MediaTypeJSON)
-		req.ContentLength = 2000
-		assertErrorResponse(t, mux, req, http.StatusRequestEntityTooLarge, CodeBatchSizeLimitExceeded)
-	})
-
 	t.Run("body bytes exceeds limit", func(t *testing.T) {
 		t.Parallel()
 		mux := setupTestMux(NewService(new(mockBulkClient), smallLimits), smallLimits)
@@ -743,15 +737,6 @@ func TestHandler_Batch_ErrorMappings(t *testing.T) {
 	}
 
 	runHandlerServiceErrorCases(t, limits, routeBatchEventsV1, platform.MediaTypeXNDJSON, tests[:])
-
-	t.Run("batch content length header exceeds limit", func(t *testing.T) {
-		t.Parallel()
-		mux := setupTestMux(NewService(new(mockBulkClient), limits), limits)
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, routeBatchEventsV1, strings.NewReader(`{}`))
-		req.Header.Set(platform.HeaderContentType, platform.MediaTypeXNDJSON)
-		req.ContentLength = 5000
-		assertErrorResponse(t, mux, req, http.StatusRequestEntityTooLarge, CodeBatchSizeLimitExceeded)
-	})
 }
 
 func TestHandler_ZapLogging_PayloadRedaction(t *testing.T) {

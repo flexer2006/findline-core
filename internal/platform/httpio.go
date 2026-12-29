@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime"
 	"net/http"
 	"strings"
 	"sync"
@@ -80,7 +79,7 @@ func WriteJSON(w http.ResponseWriter, logger *zap.Logger, status int, body any) 
 		}
 		w.Header().Set(HeaderContentType, MediaTypeJSON)
 		w.WriteHeader(http.StatusInternalServerError)
-		if _, writeErr := w.Write([]byte(fallbackJSONErrorBody)); writeErr != nil && logger != nil {
+		if _, writeErr := io.WriteString(w, fallbackJSONErrorBody); writeErr != nil && logger != nil {
 			logger.Warn("failed to write fallback HTTP error body", zap.Error(writeErr))
 		}
 		return
@@ -95,11 +94,17 @@ func WriteJSON(w http.ResponseWriter, logger *zap.Logger, status int, body any) 
 }
 
 func ParseMediaType(contentType string) string {
-	mt, _, err := mime.ParseMediaType(contentType)
-	if err != nil {
-		mt, _, _ = strings.Cut(contentType, ";")
+	switch contentType {
+	case MediaTypeJSON, MediaTypeXNDJSON, MediaTypeNDJSON:
+		return contentType
 	}
-	return strings.TrimSpace(strings.ToLower(mt))
+	mt, _, _ := strings.Cut(contentType, ";")
+	mt = strings.TrimSpace(mt)
+	switch mt {
+	case MediaTypeJSON, MediaTypeXNDJSON, MediaTypeNDJSON:
+		return mt
+	}
+	return strings.ToLower(mt)
 }
 
 func CloseBody(c io.Closer, logger *zap.Logger, msg string) {

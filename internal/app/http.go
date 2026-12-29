@@ -41,6 +41,8 @@ const (
 	depNamePostgres          = "postgres"
 	depNameElasticsearch     = "elasticsearch"
 
+	probeJSONBufSize = 96
+
 	msgMethodNotAllowed = "method not allowed"
 	msgNotFound         = "not found"
 	codeNotFound        = domain.ErrorCode("NOT_FOUND")
@@ -54,11 +56,6 @@ var (
 	_ auth.GrantStore        = (*postgres.Store)(nil)
 	_ ingest.AccessValidator = (*postgres.Store)(nil)
 )
-
-type probeResponse struct {
-	Status    string `json:"status"`
-	Timestamp string `json:"timestamp"`
-}
 
 type readinessResponse struct {
 	Details   map[string]string `json:"details"`
@@ -118,30 +115,40 @@ func requestLogContextMiddleware(next http.Handler) http.Handler {
 type zapLogFormatter struct{ logger *zap.Logger }
 
 type zapLogEntry struct {
-	reqIDField zap.Field
-	logger     *zap.Logger
-	method     string
-	path       string
-	clientIP   string
-	remoteAddr string
+	reqIDField     zap.Field
+	subjectIDField zap.Field
+	logger         *zap.Logger
+	method         string
+	path           string
+	clientIP       string
+	remoteAddr     string
 }
 
 func (f *zapLogFormatter) NewLogEntry(r *http.Request) middleware.LogEntry {
 	ctx := r.Context()
 	clientIP := cmp.Or(middleware.GetClientIP(ctx), r.RemoteAddr)
 	reqIDField := zap.Skip()
-	if reqID := middleware.GetReqID(ctx); reqID != "" {
-		if _, hasReqID := platform.RequestIDFromContext(ctx); !hasReqID {
-			reqIDField = zap.String("request_id", reqID)
-		}
+	if reqID, ok := platform.RequestIDFromContext(ctx); ok {
+		reqIDField = zap.String("request_id", reqID)
+	} else if reqID := middleware.GetReqID(ctx); reqID != "" {
+		reqIDField = zap.String("request_id", reqID)
+	}
+	subjectIDField := zap.Skip()
+	if subjID, ok := platform.SubjectIDFromContext(ctx); ok {
+		subjectIDField = zap.String("subject_id", subjID)
+	}
+	logger := f.logger
+	if logger == nil {
+		logger = platform.NopLogger()
 	}
 	return new(zapLogEntry{
-		logger:     platform.WithContext(ctx, f.logger),
-		reqIDField: reqIDField,
-		method:     r.Method,
-		path:       r.URL.Path,
-		clientIP:   clientIP,
-		remoteAddr: r.RemoteAddr,
+		reqIDField:     reqIDField,
+		subjectIDField: subjectIDField,
+		logger:         logger,
+		method:         r.Method,
+		path:           r.URL.Path,
+		clientIP:       clientIP,
+		remoteAddr:     r.RemoteAddr,
 	})
 }
 
@@ -155,6 +162,7 @@ func (e *zapLogEntry) Write(status, bytes int, _ http.Header, elapsed time.Durat
 		zap.String("client_ip", e.clientIP),
 		zap.String("remote_addr", e.remoteAddr),
 		e.reqIDField,
+		e.subjectIDField,
 	)
 }
 
@@ -165,31 +173,38 @@ func (e *zapLogEntry) Panic(v any, stack []byte) {
 		zap.Any("panic", v),
 		zap.ByteString("stack", stack),
 		e.reqIDField,
+		e.subjectIDField,
 	)
+}
+
+func writeProbeStatus(w http.ResponseWriter, statusCode int, status string) {
+	var buf [probeJSONBufSize]byte
+	b := buf[:0]
+	b = append(b, `{"status":"`...)
+	b = append(b, status...)
+	b = append(b, `","timestamp":"`...)
+	b = time.Now().UTC().AppendFormat(b, time.RFC3339Nano)
+	b = append(b, "\"}\n"...)
+	w.Header().Set(platform.HeaderContentType, platform.MediaTypeJSON)
+	w.WriteHeader(statusCode)
+	if _, err := w.Write(b); err != nil {
+		return
+	}
 }
 
 func probeStatusHandler(status string) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
-		platform.WriteJSON(w, nil, http.StatusOK, probeResponse{
-			Status:    status,
-			Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-		})
+		writeProbeStatus(w, http.StatusOK, status)
 	}
 }
 
 func startupStatusHandler(startup *startupState) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		if startup != nil && !startup.ready.Load() {
-			platform.WriteJSON(w, nil, http.StatusServiceUnavailable, probeResponse{
-				Status:    probeStatusStarting,
-				Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-			})
+			writeProbeStatus(w, http.StatusServiceUnavailable, probeStatusStarting)
 			return
 		}
-		platform.WriteJSON(w, nil, http.StatusOK, probeResponse{
-			Status:    probeStatusStarted,
-			Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
-		})
+		writeProbeStatus(w, http.StatusOK, probeStatusStarted)
 	}
 }
 

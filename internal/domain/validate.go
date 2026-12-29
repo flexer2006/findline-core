@@ -26,35 +26,62 @@ const (
 	identifierPattern = `^[a-z0-9_-]{3,64}$`
 	servicePattern    = `^[a-z0-9._-]{1,64}$`
 	eventCodePattern  = `^[A-Z0-9_.-]{1,64}$`
+
+	defaultPayloadMapCap = 4
 )
 
-var preserveJSONNumbersOpt = jsonv2.WithUnmarshalers(
-	jsonv2.UnmarshalFromFunc(func(dec *jsontext.Decoder, out *any) error {
-		if dec.PeekKind() == '0' {
-			val, err := dec.ReadValue()
-			if err != nil {
-				return err
-			}
-			*out = val.Clone()
-			return nil
+type rawPayload map[string]any
+
+func (p *rawPayload) UnmarshalJSONFrom(dec *jsontext.Decoder) error {
+	switch dec.PeekKind() {
+	case jsontext.KindNull:
+		_, err := dec.ReadToken()
+		*p = nil
+		return err
+	case jsontext.KindBeginObject:
+	case jsontext.KindInvalid:
+		_, err := dec.ReadToken()
+		return err
+	case jsontext.KindEndObject, jsontext.KindBeginArray, jsontext.KindEndArray,
+		jsontext.KindString, jsontext.KindNumber, jsontext.KindTrue, jsontext.KindFalse:
+		return errors.New("payload must be a JSON object")
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	m := make(map[string]any, defaultPayloadMapCap)
+	for dec.PeekKind() != jsontext.KindEndObject {
+		keyTok, err := dec.ReadToken()
+		if err != nil {
+			return err
 		}
-		return errors.ErrUnsupported
-	}),
-)
+		key := keyTok.String()
+		val, err := readJSONScalar(dec, key)
+		if err != nil {
+			return err
+		}
+		m[key] = val
+	}
+	if _, err := dec.ReadToken(); err != nil {
+		return err
+	}
+	*p = m
+	return nil
+}
 
 type eventJSONDTO struct {
-	Payload        map[string]any `json:"payload"`
-	IngestedAt     *string        `json:"ingested_at"`
-	EventID        string         `json:"event_id"`
-	Timestamp      string         `json:"timestamp"`
-	LogicalIndexID string         `json:"logical_index_id"`
-	TenantID       string         `json:"tenant_id"`
-	Service        string         `json:"service"`
-	Severity       Severity       `json:"severity"`
-	EventCode      string         `json:"event_code"`
-	Message        string         `json:"message"`
-	Host           string         `json:"host"`
-	TraceID        string         `json:"trace_id"`
+	Payload        rawPayload `json:"payload"`
+	IngestedAt     *string    `json:"ingested_at"`
+	EventID        string     `json:"event_id"`
+	Timestamp      string     `json:"timestamp"`
+	LogicalIndexID string     `json:"logical_index_id"`
+	TenantID       string     `json:"tenant_id"`
+	Service        string     `json:"service"`
+	Severity       Severity   `json:"severity"`
+	EventCode      string     `json:"event_code"`
+	Message        string     `json:"message"`
+	Host           string     `json:"host"`
+	TraceID        string     `json:"trace_id"`
 }
 
 func isLowerAlnum(b byte) bool {
@@ -122,7 +149,92 @@ func IsScalarValue(v any) bool {
 	}
 }
 
+func parseFixedDigits(s string, start, length int) (int, bool) {
+	v := 0
+	for i := range length {
+		c := s[start+i]
+		if c < '0' || c > '9' {
+			return 0, false
+		}
+		v = v*10 + int(c-'0')
+	}
+	return v, true
+}
+
+func parseUTCFixedDate(s string) (year, month, day int, ok bool) {
+	var okY, okM, okD bool
+	year, okY = parseFixedDigits(s, 0, 4)
+	month, okM = parseFixedDigits(s, 5, 2)
+	day, okD = parseFixedDigits(s, 8, 2)
+	if !okY || !okM || !okD || month < 1 || month > 12 {
+		return 0, 0, 0, false
+	}
+	maxDay := daysInMonth(year, month)
+	if day < 1 || day > maxDay {
+		return 0, 0, 0, false
+	}
+	return year, month, day, true
+}
+
+func parseUTCFixedTime(s string) (hour, minute, sec int, ok bool) {
+	var okH, okMin, okS bool
+	hour, okH = parseFixedDigits(s, 11, 2)
+	minute, okMin = parseFixedDigits(s, 14, 2)
+	sec, okS = parseFixedDigits(s, 17, 2)
+	if !okH || !okMin || !okS || hour > 23 || minute > 59 || sec > 59 {
+		return 0, 0, 0, false
+	}
+	return hour, minute, sec, true
+}
+
+func daysInMonth(year, month int) int {
+	switch month {
+	case 4, 6, 9, 11:
+		return 30
+	case 2:
+		if (year%4 == 0 && year%100 != 0) || year%400 == 0 {
+			return 29
+		}
+		return 28
+	}
+	return 31
+}
+
+func parseUTCFixedFrac(s string) (int, bool) {
+	if len(s) == 20 {
+		return 0, true
+	}
+	fracLen := len(s) - 21
+	if s[19] != '.' || fracLen < 1 || fracLen > 9 {
+		return 0, false
+	}
+	frac, ok := parseFixedDigits(s, 20, fracLen)
+	if !ok {
+		return 0, false
+	}
+	for range 9 - fracLen {
+		frac *= 10
+	}
+	return frac, true
+}
+
+func parseFastRFC3339NanoUTC(s string) (time.Time, bool) {
+	if len(s) < 20 || s[len(s)-1] != 'Z' || s[4] != '-' || s[7] != '-' || s[10] != 'T' || s[13] != ':' || s[16] != ':' {
+		return time.Time{}, false
+	}
+	year, month, day, okD := parseUTCFixedDate(s)
+	hour, minute, sec, okT := parseUTCFixedTime(s)
+	nsec, okF := parseUTCFixedFrac(s)
+	if !okD || !okT || !okF {
+		return time.Time{}, false
+	}
+	return time.Date(year, time.Month(month), day, hour, minute, sec, nsec, time.UTC), true
+}
+
 func ParseUTCTime(s string) (time.Time, error) {
+	if t, ok := parseFastRFC3339NanoUTC(s); ok {
+		return t, nil
+	}
 	t, err := time.Parse(time.RFC3339Nano, s)
 	if err != nil {
 		return time.Time{}, fmt.Errorf("invalid RFC3339 timestamp %q: %w", s, err)
@@ -142,7 +254,9 @@ func parseCanonicalEventUUID(s string) (uuid.UUID, error) {
 	if err != nil {
 		return uuid.Nil(), fmt.Errorf("%w: invalid event_id UUID %q: %w", ErrSchemaValidation, s, err)
 	}
-	if !strings.EqualFold(s, id.String()) {
+	var canonicalBuf [uuidStringLen]byte
+	canonical, appErr := id.AppendText(canonicalBuf[:0])
+	if appErr != nil || !bytes.EqualFold([]byte(s), canonical) {
 		return uuid.Nil(), fmt.Errorf("%w: invalid event_id UUID %q: must match canonical 36-character hyphenated UUID format", ErrSchemaValidation, s)
 	}
 	if id == uuid.Nil() {
@@ -174,6 +288,35 @@ func validatePayloadMap(payload map[string]any, maxProps int) error {
 	return nil
 }
 
+func readJSONScalar(dec *jsontext.Decoder, key string) (any, error) {
+	switch dec.PeekKind() {
+	case jsontext.KindString:
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return nil, err
+		}
+		return tok.String(), nil
+	case jsontext.KindTrue, jsontext.KindFalse:
+		tok, err := dec.ReadToken()
+		if err != nil {
+			return nil, err
+		}
+		return tok.Bool(), nil
+	case jsontext.KindNumber:
+		val, err := dec.ReadValue()
+		if err != nil {
+			return nil, err
+		}
+		return val.Clone(), nil
+	case jsontext.KindInvalid:
+		_, err := dec.ReadToken()
+		return nil, err
+	case jsontext.KindNull, jsontext.KindBeginObject, jsontext.KindEndObject, jsontext.KindBeginArray, jsontext.KindEndArray:
+		return nil, fmt.Errorf("payload property %q has non-scalar value: only string, number, and boolean allowed", key)
+	}
+	return nil, fmt.Errorf("payload property %q has non-scalar value: only string, number, and boolean allowed", key)
+}
+
 func ParseEventJSON(data []byte) (*Event, error) {
 	return ParseEventJSONWithLimits(data, MaxMessageLength, MaxPayloadProperties)
 }
@@ -185,7 +328,7 @@ func ParseEventJSONWithLimits(data []byte, maxMessageLength, maxPayloadPropertie
 	}
 
 	var dto eventJSONDTO
-	if err := jsonv2.Unmarshal(trimmed, &dto, jsonv2.RejectUnknownMembers(true), preserveJSONNumbersOpt); err != nil {
+	if err := jsonv2.Unmarshal(trimmed, &dto, jsonv2.RejectUnknownMembers(true)); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrSchemaValidation, err)
 	}
 

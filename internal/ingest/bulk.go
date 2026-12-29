@@ -51,27 +51,58 @@ func (a *bulkAdapter) Bulk(ctx context.Context, body io.Reader, waitForActiveSha
 	return a.client.Bulk(body, opts...)
 }
 
-func writeBulkActionLine(buf *bytes.Buffer, enc *jsontext.Encoder, evt *domain.Event, eventID []byte) error {
-	enc.Reset(buf, bulkEncodeOpt)
+func isSafeBulkID(b []byte) bool {
+	for _, c := range b {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func quoteEventID(dst *[uuidTextLen + 2]byte, eventID []byte) ([]byte, bool) {
+	if len(eventID) != uuidTextLen || !isSafeBulkID(eventID) {
+		return nil, false
+	}
+	dst[0] = '"'
+	copy(dst[1:uuidTextLen+1], eventID)
+	dst[uuidTextLen+1] = '"'
+	return dst[:], true
+}
+
+func writeEventIDValue(enc *jsontext.Encoder, quotedID, rawEventID []byte) error {
+	if quotedID != nil {
+		return enc.WriteValue(quotedID)
+	}
+	return enc.WriteToken(jsontext.String(string(rawEventID)))
+}
+
+func writeBulkActionLine(enc *jsontext.Encoder, evt *domain.Event, quotedID, rawEventID []byte) error {
 	tokens := [...]jsontext.Token{
 		jsontext.BeginObject,
 		tokActionCreate,
 		jsontext.BeginObject,
 		tokMetaIndex,
 		jsontext.String(domain.EventIndexPrefix + evt.LogicalIndexID),
-		tokMetaID,
-		jsontext.String(string(eventID)),
-		tokMetaRouting,
-		jsontext.String(evt.TenantID),
-		jsontext.EndObject,
-		jsontext.EndObject,
 	}
 	for _, tok := range tokens {
 		if err := enc.WriteToken(tok); err != nil {
 			return err
 		}
 	}
-	return nil
+	if err := enc.WriteToken(tokMetaID); err != nil {
+		return err
+	}
+	if err := writeEventIDValue(enc, quotedID, rawEventID); err != nil {
+		return err
+	}
+	if err := writeStringField(enc, tokMetaRouting, evt.TenantID); err != nil {
+		return err
+	}
+	if err := enc.WriteToken(jsontext.EndObject); err != nil {
+		return err
+	}
+	return enc.WriteToken(jsontext.EndObject)
 }
 
 type bulkScratch struct {
@@ -238,14 +269,9 @@ func encodeJSONValue(enc *jsontext.Encoder, v any) error {
 	}
 }
 
-func writeEventCoreFields(enc *jsontext.Encoder, evt *domain.Event, eventID, ingestedAtJSON []byte) error {
+func writeEventCoreFields(enc *jsontext.Encoder, evt *domain.Event, quotedID, rawEventID, ingestedAtJSON []byte) error {
 	var tsBuf [maxRFC3339JSONLen]byte
 	tsJSON := formatJSONTimestamp(tsBuf[:0], evt.Timestamp)
-
-	var idBuf [uuidTextLen + 2]byte
-	idBuf[0] = '"'
-	n := copy(idBuf[1:], eventID)
-	idBuf[1+n] = '"'
 
 	if err := enc.WriteToken(tokFieldAtTimestamp); err != nil {
 		return err
@@ -262,7 +288,7 @@ func writeEventCoreFields(enc *jsontext.Encoder, evt *domain.Event, eventID, ing
 	if err := enc.WriteToken(tokFieldEventID); err != nil {
 		return err
 	}
-	if err := enc.WriteValue(idBuf[:n+2]); err != nil {
+	if err := writeEventIDValue(enc, quotedID, rawEventID); err != nil {
 		return err
 	}
 	if err := writeStringField(enc, tokFieldLogicalIndexID, evt.LogicalIndexID); err != nil {
@@ -303,15 +329,18 @@ func writeEventDetailFields(enc *jsontext.Encoder, evt *domain.Event) error {
 }
 
 func appendBulkEvent(buf *bytes.Buffer, enc *jsontext.Encoder, evt *domain.Event, eventID, ingestedAtJSON []byte) error {
-	if err := writeBulkActionLine(buf, enc, evt, eventID); err != nil {
+	var idBuf [uuidTextLen + 2]byte
+	quotedID, _ := quoteEventID(&idBuf, eventID)
+
+	enc.Reset(buf, bulkEncodeOpt)
+	if err := writeBulkActionLine(enc, evt, quotedID, eventID); err != nil {
 		return fmt.Errorf("failed to marshal bulk action line: %w", err)
 	}
-	enc.Reset(buf, bulkEncodeOpt)
 
 	if err := enc.WriteToken(jsontext.BeginObject); err != nil {
 		return fmt.Errorf("failed to marshal event document: %w", err)
 	}
-	if err := writeEventCoreFields(enc, evt, eventID, ingestedAtJSON); err != nil {
+	if err := writeEventCoreFields(enc, evt, quotedID, eventID, ingestedAtJSON); err != nil {
 		return fmt.Errorf("failed to marshal event document: %w", err)
 	}
 	if err := writeEventDetailFields(enc, evt); err != nil {

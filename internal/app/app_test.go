@@ -2,9 +2,12 @@ package app
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -151,10 +154,155 @@ func TestHTTPServer_StartupzLifecycleTransition(t *testing.T) {
 	if capturedSrv.WriteTimeout != wantIOTimeout {
 		t.Errorf("WriteTimeout = %v, want %v", capturedSrv.WriteTimeout, wantIOTimeout)
 	}
+	if capturedSrv.ReadHeaderTimeout != cfg.Server.WithDefaults().ReadHeaderTimeout {
+		t.Errorf("ReadHeaderTimeout = %v, want %v", capturedSrv.ReadHeaderTimeout, cfg.Server.WithDefaults().ReadHeaderTimeout)
+	}
+	if capturedSrv.IdleTimeout != cfg.Server.WithDefaults().IdleTimeout {
+		t.Errorf("IdleTimeout = %v, want %v", capturedSrv.IdleTimeout, cfg.Server.WithDefaults().IdleTimeout)
+	}
 
 	application.RequireStart()
 	checkStartupz(http.StatusOK)
 
 	application.RequireStop()
 	checkStartupz(http.StatusServiceUnavailable)
+}
+
+type captureLifecycle struct {
+	hooks []fx.Hook
+}
+
+func (l *captureLifecycle) Append(h fx.Hook) {
+	l.hooks = append(l.hooks, h)
+}
+
+func TestHTTPServer_ShutdownSurvivesCanceledParentContext(t *testing.T) {
+	t.Parallel()
+
+	var lc net.ListenConfig
+	probeLn, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("reserve ephemeral port: %v", err)
+	}
+	tcpAddr, ok := probeLn.Addr().(*net.TCPAddr)
+	if !ok {
+		_ = probeLn.Close()
+		t.Fatalf("expected *net.TCPAddr, got %T", probeLn.Addr())
+	}
+	port := tcpAddr.Port
+	if err = probeLn.Close(); err != nil {
+		t.Fatalf("release ephemeral port: %v", err)
+	}
+
+	cfg := config.Default()
+	cfg.Server.Port = port
+	cfg.Server.ShutdownTimeout = 3 * time.Second
+	logger := platform.NopLogger()
+	startup := newStartupState()
+	router := buildRouter(nil, nil, nil, nil, cfg, logger, startup)
+
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseHandler := func() { releaseOnce.Do(func() { close(release) }) }
+	router.Get("/tok_slow", func(w http.ResponseWriter, _ *http.Request) {
+		close(started)
+		<-release
+		w.WriteHeader(http.StatusOK)
+	})
+
+	fxLC := &captureLifecycle{}
+	_ = HTTPServer(fxLC, router, cfg, logger, startup)
+	if len(fxLC.hooks) != 1 {
+		t.Fatalf("expected 1 fx hook, got %d", len(fxLC.hooks))
+	}
+	if startErr := fxLC.hooks[0].OnStart(t.Context()); startErr != nil {
+		t.Fatalf("OnStart failed: %v", startErr)
+	}
+	var stopOnce sync.Once
+	var stopErr error
+	stopServer := func(ctx context.Context) error {
+		stopOnce.Do(func() {
+			stopErr = fxLC.hooks[0].OnStop(ctx)
+		})
+		return stopErr
+	}
+	t.Cleanup(func() {
+		releaseHandler()
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), testStopTimeout)
+		defer cleanupCancel()
+		if cleanupErr := stopServer(cleanupCtx); cleanupErr != nil {
+			t.Errorf("cleanup OnStop failed: %v", cleanupErr)
+		}
+	})
+
+	client := &http.Client{Timeout: 5 * time.Second}
+	t.Cleanup(client.CloseIdleConnections)
+
+	respCh := make(chan int, 1)
+	reqErrCh := make(chan error, 1)
+	go func() {
+		req, reqErr := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://127.0.0.1:"+strconv.Itoa(port)+"/tok_slow", http.NoBody)
+		if reqErr != nil {
+			reqErrCh <- reqErr
+			return
+		}
+		resp, doErr := client.Do(req)
+		if doErr != nil {
+			reqErrCh <- doErr
+			return
+		}
+		_ = resp.Body.Close()
+		respCh <- resp.StatusCode
+	}()
+
+	select {
+	case <-started:
+	case reqErr := <-reqErrCh:
+		t.Fatalf("in-flight request failed before reaching handler: %v", reqErr)
+	case <-time.After(testStartTimeout):
+		t.Fatal("timed out waiting for in-flight request to reach handler")
+	}
+
+	stopErrCh := make(chan error, 1)
+	canceledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+	go func() {
+		stopErrCh <- stopServer(canceledCtx)
+	}()
+
+	time.Sleep(100 * time.Millisecond)
+	releaseHandler()
+
+	select {
+	case code := <-respCh:
+		if code != http.StatusOK {
+			t.Fatalf("in-flight response status = %d, want 200", code)
+		}
+	case reqErr := <-reqErrCh:
+		t.Fatalf("in-flight request failed during shutdown with canceled parent ctx: %v", reqErr)
+	case <-time.After(testStartTimeout):
+		t.Fatal("timed out waiting for in-flight response")
+	}
+
+	if err = <-stopErrCh; err != nil {
+		t.Fatalf("OnStop with already-canceled parent ctx failed: %v", err)
+	}
+}
+
+func TestApp_NilStorageHelpers(t *testing.T) {
+	t.Parallel()
+
+	if BulkClient(nil) != nil {
+		t.Error("expected BulkClient(nil) == nil")
+	}
+	if QueryESClient(nil) != nil {
+		t.Error("expected QueryESClient(nil) == nil")
+	}
+	if PostgresPinger(nil) != nil {
+		t.Error("expected PostgresPinger(nil) == nil")
+	}
+	if ElasticsearchPinger(nil) != nil {
+		t.Error("expected ElasticsearchPinger(nil) == nil")
+	}
 }
