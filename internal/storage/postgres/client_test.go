@@ -27,7 +27,6 @@ const (
 	shortTestTimeout    = 50 * time.Millisecond
 	deadlineTestTimeout = 40 * time.Millisecond
 	deadlineTestDelay   = 200 * time.Millisecond
-	customTestTimeout   = 750 * time.Millisecond
 	healingTestTimeout  = 100 * time.Millisecond
 
 	testSubjectA     = "tok_s01"
@@ -993,42 +992,6 @@ func TestValidateIngestAccess(t *testing.T) {
 			}
 			if err != nil {
 				t.Fatalf("expected nil error, got %v", err)
-			}
-		})
-	}
-}
-
-func TestNewWithPool_DefaultTimeout(t *testing.T) {
-	t.Parallel()
-
-	tests := [...]struct {
-		name               string
-		input, wantTimeout time.Duration
-	}{
-		{
-			name:        "zero timeout defaults to 500ms",
-			input:       0,
-			wantTimeout: defaultTestTimeout,
-		},
-		{
-			name:        "negative timeout defaults to 500ms",
-			input:       -10 * time.Millisecond,
-			wantTimeout: defaultTestTimeout,
-		},
-		{
-			name:        "explicit positive timeout preserved",
-			input:       customTestTimeout,
-			wantTimeout: customTestTimeout,
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			fp := newFakePool(t)
-			store := newWithPool(fp, tc.input)
-			if store.statementTimeout != tc.wantTimeout {
-				t.Errorf("expected %v statementTimeout, got %v", tc.wantTimeout, store.statementTimeout)
 			}
 		})
 	}

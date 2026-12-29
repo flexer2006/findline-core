@@ -567,6 +567,7 @@ func TestService_SearchAuthorizationAndFailClosed(t *testing.T) {
 			{name: "503 unavailable", statusCode: http.StatusServiceUnavailable, body: secretMarker, wantErr: domain.ErrStorageUnavailable},
 			{name: "502 unavailable", statusCode: http.StatusBadGateway, body: secretMarker, wantErr: domain.ErrStorageUnavailable},
 			{name: "404 search_context_missing_exception", statusCode: http.StatusNotFound, body: `{"error":{"type":"search_context_missing_exception"}}`, wantErr: domain.ErrCursorExpired},
+			{name: "404 without pit context maps to unavailable", statusCode: http.StatusNotFound, body: secretMarker, wantErr: domain.ErrStorageUnavailable},
 		}
 
 		for _, tc := range statusCases {
@@ -763,7 +764,7 @@ func TestService_SearchAuthorizationAndFailClosed(t *testing.T) {
 	})
 }
 
-func TestESClient_Coverage(t *testing.T) {
+func TestESClient_NilClientErrors(t *testing.T) {
 	t.Parallel()
 	adapter := NewESClient(nil)
 	ctx := t.Context()
@@ -773,21 +774,21 @@ func TestESClient_Coverage(t *testing.T) {
 		name string
 	}{
 		{
-			name: "Search nil client returns error",
+			name: "Search nil client returns errNilESClient",
 			call: func() error {
 				_, err := adapter.Search(ctx, nil, nil, 0)
 				return err
 			},
 		},
 		{
-			name: "OpenPointInTime nil client returns error",
+			name: "OpenPointInTime nil client returns errNilESClient",
 			call: func() error {
 				_, err := adapter.OpenPointInTime(ctx, nil, 0)
 				return err
 			},
 		},
 		{
-			name: "ClosePointInTime nil client returns error",
+			name: "ClosePointInTime nil client returns errNilESClient",
 			call: func() error {
 				return adapter.ClosePointInTime(ctx, "tok_pit_01")
 			},
@@ -797,8 +798,8 @@ func TestESClient_Coverage(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if err := tc.call(); err == nil {
-				t.Errorf("%s: expected error, got nil", tc.name)
+			if err := tc.call(); !errors.Is(err, errNilESClient) {
+				t.Errorf("%s: got %v, want %v", tc.name, err, errNilESClient)
 			}
 		})
 	}

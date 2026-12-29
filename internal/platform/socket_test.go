@@ -24,65 +24,54 @@ func closeWithCleanup(t *testing.T, name string, closer interface{ Close() error
 func TestSocket_Listen(t *testing.T) {
 	t.Parallel()
 
-	tests := [...]struct {
-		name, network, address, payload string
-	}{
-		{
-			name:    "tcp loopback listener accept and echo",
-			network: "tcp",
-			address: "127.0.0.1:0",
-			payload: "tok_ping",
-		},
+	const (
+		network = "tcp"
+		address = "127.0.0.1:0"
+		payload = "tok_ping"
+	)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+
+	ln, err := Listen(ctx, network, address)
+	if err != nil {
+		t.Fatalf("Listen failed: %v", err)
+	}
+	closeWithCleanup(t, "listener", ln)
+
+	addr := ln.Addr().String()
+
+	clientErrCh := make(chan error, 1)
+	go func() {
+		var d net.Dialer
+		d.Timeout = 2 * time.Second
+		conn, dialErr := d.DialContext(t.Context(), network, addr)
+		if dialErr != nil {
+			clientErrCh <- dialErr
+			return
+		}
+		_, writeErr := conn.Write([]byte(payload))
+		closeErr := conn.Close()
+		clientErrCh <- errors.Join(writeErr, closeErr)
+	}()
+
+	serverConn, acceptErr := ln.Accept()
+	if acceptErr != nil {
+		t.Fatalf("Accept failed: %v", acceptErr)
+	}
+	closeWithCleanup(t, "serverConn", serverConn)
+
+	buf := make([]byte, len(payload))
+	n, readErr := serverConn.Read(buf)
+	if readErr != nil {
+		t.Fatalf("Read failed: %v", readErr)
+	}
+	if string(buf[:n]) != payload {
+		t.Fatalf("Expected %q, got %q", payload, string(buf[:n]))
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-			defer cancel()
-
-			ln, err := Listen(ctx, tc.network, tc.address)
-			if err != nil {
-				t.Fatalf("Listen failed: %v", err)
-			}
-			closeWithCleanup(t, "listener", ln)
-
-			addr := ln.Addr().String()
-
-			clientErrCh := make(chan error, 1)
-			go func() {
-				var d net.Dialer
-				d.Timeout = 2 * time.Second
-				conn, dialErr := d.DialContext(t.Context(), tc.network, addr)
-				if dialErr != nil {
-					clientErrCh <- dialErr
-					return
-				}
-				_, writeErr := conn.Write([]byte(tc.payload))
-				closeErr := conn.Close()
-				clientErrCh <- errors.Join(writeErr, closeErr)
-			}()
-
-			serverConn, acceptErr := ln.Accept()
-			if acceptErr != nil {
-				t.Fatalf("Accept failed: %v", acceptErr)
-			}
-			closeWithCleanup(t, "serverConn", serverConn)
-
-			buf := make([]byte, len(tc.payload))
-			n, readErr := serverConn.Read(buf)
-			if readErr != nil {
-				t.Fatalf("Read failed: %v", readErr)
-			}
-			if string(buf[:n]) != tc.payload {
-				t.Fatalf("Expected %q, got %q", tc.payload, string(buf[:n]))
-			}
-
-			if clientErr := <-clientErrCh; clientErr != nil {
-				t.Fatalf("Client error: %v", clientErr)
-			}
-		})
+	if clientErr := <-clientErrCh; clientErr != nil {
+		t.Fatalf("Client error: %v", clientErr)
 	}
 }
 
@@ -196,12 +185,9 @@ func TestSocketOptionsEmpiricalVerification(t *testing.T) {
 	}
 
 	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if tc.got != tc.want {
-				t.Errorf("%s = %d; want %d", tc.name, tc.got, tc.want)
-			}
-		})
+		if tc.got != tc.want {
+			t.Errorf("%s = %d; want %d", tc.name, tc.got, tc.want)
+		}
 	}
 
 	select {

@@ -327,6 +327,24 @@ func TestIngestSingle_ResponseEdgeCases(t *testing.T) {
 		}
 	})
 
+	t.Run("exact MaxBatchBytes succeeds and MaxBatchBytes+1 rejects", func(t *testing.T) {
+		t.Parallel()
+		limits := config.IngestLimits{MaxBatchBytes: int64(len(raw)), MaxBatchItems: 10}
+		mockClient := new(mockBulkClient{
+			bulkFunc: func(_ context.Context, _ io.Reader, _, _ string) (*esapi.Response, error) {
+				respJSON := fmt.Sprintf(`{"took": 1, "errors": false, "items": [{"create": {"_id": %q, "status": 201}}]}`, eventID.String())
+				return newMockESResponse(http.StatusOK, []byte(respJSON)), nil
+			},
+		})
+		svc := NewService(mockClient, limits)
+		if _, err := svc.IngestSingle(t.Context(), raw); err != nil {
+			t.Fatalf("exact MaxBatchBytes failed: %v", err)
+		}
+		if _, err := svc.IngestSingle(t.Context(), append(bytes.Clone(raw), ' ')); !errors.Is(err, ErrBatchSizeLimitExceeded) {
+			t.Fatalf("MaxBatchBytes+1 got %v, want %v", err, ErrBatchSizeLimitExceeded)
+		}
+	})
+
 	t.Run("item failure classification logs reason internally without exposing it", func(t *testing.T) {
 		t.Parallel()
 		cases := [...]struct {

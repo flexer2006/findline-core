@@ -3,7 +3,6 @@
 package integration_test
 
 import (
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -208,5 +207,4 @@ func TestLiveStack_EndToEnd(t *testing.T) {
 	if !closeRes.Closed {
 		t.Errorf("expected closed=true, got %+v", closeRes)
 	}
-	_ = fmt.Sprintf("verified live stack %s", suffix)
 }

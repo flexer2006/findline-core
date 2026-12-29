@@ -39,69 +39,27 @@ func TestLogger_ProductionJSON(t *testing.T) {
 		t.Fatalf("Failed to parse log output as JSON: %v", uErr)
 	}
 
-	checks := [...]struct {
-		assert func(t *testing.T)
-		name   string
-	}{
-		{
-			name: "contains msg field",
-			assert: func(t *testing.T) {
-				t.Helper()
-				if parsed["msg"] != "synth_msg_01" {
-					t.Fatalf("Expected msg 'synth_msg_01', got %v", parsed["msg"])
-				}
-			},
-		},
-		{
-			name: "contains UTC RFC3339Nano @timestamp field",
-			assert: func(t *testing.T) {
-				t.Helper()
-				ts, ok := parsed["@timestamp"].(string)
-				if !ok || ts == "" {
-					t.Fatalf("Expected string @timestamp field in output, got %T", parsed["@timestamp"])
-				}
-				if !strings.HasSuffix(ts, "Z") {
-					t.Fatalf("Expected UTC @timestamp ending with Z, got %q", ts)
-				}
-				if _, pErr := time.Parse(time.RFC3339Nano, ts); pErr != nil {
-					t.Fatalf("Expected RFC3339Nano @timestamp, got %q: %v", ts, pErr)
-				}
-			},
-		},
-		{
-			name: "contains service field",
-			assert: func(t *testing.T) {
-				t.Helper()
-				if parsed["service"] != "tok_svc_01" {
-					t.Fatalf("Expected service 'tok_svc_01', got %v", parsed["service"])
-				}
-			},
-		},
-		{
-			name: "contains lowercase level field",
-			assert: func(t *testing.T) {
-				t.Helper()
-				if parsed["level"] != "info" {
-					t.Fatalf("Expected level 'info', got %v", parsed["level"])
-				}
-			},
-		},
-		{
-			name: "contains caller field",
-			assert: func(t *testing.T) {
-				t.Helper()
-				if parsed["caller"] == nil || parsed["caller"] == "" {
-					t.Fatalf("Expected caller field in output, got %v", parsed["caller"])
-				}
-			},
-		},
+	if parsed["msg"] != "synth_msg_01" {
+		t.Errorf("Expected msg 'synth_msg_01', got %v", parsed["msg"])
 	}
-
-	for _, c := range checks {
-		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			c.assert(t)
-		})
+	ts, ok := parsed["@timestamp"].(string)
+	if !ok || ts == "" {
+		t.Fatalf("Expected string @timestamp field in output, got %T", parsed["@timestamp"])
+	}
+	if !strings.HasSuffix(ts, "Z") {
+		t.Errorf("Expected UTC @timestamp ending with Z, got %q", ts)
+	}
+	if _, pErr := time.Parse(time.RFC3339Nano, ts); pErr != nil {
+		t.Errorf("Expected RFC3339Nano @timestamp, got %q: %v", ts, pErr)
+	}
+	if parsed["service"] != "tok_svc_01" {
+		t.Errorf("Expected service 'tok_svc_01', got %v", parsed["service"])
+	}
+	if parsed["level"] != "info" {
+		t.Errorf("Expected level 'info', got %v", parsed["level"])
+	}
+	if parsed["caller"] == nil || parsed["caller"] == "" {
+		t.Errorf("Expected caller field in output, got %v", parsed["caller"])
 	}
 
 	t.Run("error level includes stacktrace", func(t *testing.T) {
@@ -173,12 +131,16 @@ func TestLogger_Redaction(t *testing.T) {
 	}
 
 	for _, tc := range fieldChecks {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			if parsed[tc.field] != tc.wantValue {
-				t.Errorf("%s: got %v, want %q", tc.field, parsed[tc.field], tc.wantValue)
-			}
-		})
+		if parsed[tc.field] != tc.wantValue {
+			t.Errorf("%s: got %v, want %q", tc.field, parsed[tc.field], tc.wantValue)
+		}
+	}
+
+	if isSensitiveKey("id") || isSensitiveKey("k") || isSensitiveKey("") {
+		t.Errorf("short non-sensitive keys must not be flagged sensitive")
+	}
+	if !isSensitiveKey("DSN") || !isSensitiveKey("My_SECRET") {
+		t.Errorf("case-insensitive sensitive keys must be flagged sensitive")
 	}
 
 	t.Run("sensitive namespace redacts inner fields", func(t *testing.T) {
@@ -293,8 +255,24 @@ func TestLogger_ContextPropagationAndOptions(t *testing.T) {
 		if got := WithContext(ContextWithRequestID(t.Context(), "tok_req_03"), nop); got != nop {
 			t.Errorf("WithContext on NopLogger should short-circuit and return original nop logger")
 		}
-		_ = WithContext(ctx, nil)
-		_ = WithContext(nilCtx, nop)
+		if got := WithContext(ctx, nil); got == nil || got.Level() != zapcore.InvalidLevel {
+			t.Errorf("WithContext with nil logger should return nop logger, got %v", got)
+		}
+		if got := WithContext(nilCtx, nop); got != nop {
+			t.Errorf("WithContext with nil context should return original logger")
+		}
+	})
+
+	t.Run("redactingCore Sync delegates cleanly", func(t *testing.T) {
+		t.Parallel()
+		var sink bytes.Buffer
+		logger, err := NewLoggerWithOptions(LogOptions{Writer: &sink, Level: "info"})
+		if err != nil {
+			t.Fatalf("NewLoggerWithOptions failed: %v", err)
+		}
+		if err := logger.Sync(); err != nil {
+			t.Errorf("logger.Sync() returned unexpected error: %v", err)
+		}
 	})
 }
 
@@ -349,12 +327,10 @@ func TestLogger_ConstructorsAndLevels(t *testing.T) {
 	}
 }
 
-func TestParseMediaType(t *testing.T) {
-	t.Parallel()
-	if got := ParseMediaType("Application/JSON; charset=utf-8"); got != MediaTypeJSON {
-		t.Errorf("ParseMediaType = %q, want %q", got, MediaTypeJSON)
-	}
-	if got := ParseMediaType("application/x-ndjson; bad=param=extra"); got != MediaTypeXNDJSON {
-		t.Errorf("ParseMediaType fallback = %q, want %q", got, MediaTypeXNDJSON)
+func BenchmarkIsSensitiveKey(b *testing.B) {
+	keys := [...]string{"method", "path", "status", "bytes", "duration", "client_ip", "remote_addr", "request_id", "id", "pg_dsn"}
+	b.ReportAllocs()
+	for i := range b.N {
+		_ = isSensitiveKey(keys[i%len(keys)])
 	}
 }

@@ -140,7 +140,7 @@ func TestSubjectMiddleware(t *testing.T) {
 		{
 			name:        "lowercase x-remote-* headers stripped",
 			headerName:  "",
-			headers:     map[string]string{DefaultSubjectHeader: testSubject01, "x-remote-subj": "tok_spoof_01", "x-remote-scope": "tok_spoof_02", testKeepHdr: testKeepVal},
+			headers:     map[string]string{DefaultSubjectHeader: testSubject01, "x-remote-": "tok_prefix", "x-remote-subj": "tok_spoof_01", "x-remote-scope": "tok_spoof_02", testKeepHdr: testKeepVal},
 			wantCode:    http.StatusOK,
 			wantReached: true,
 			wantSubj:    testSubject01,

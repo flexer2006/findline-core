@@ -203,7 +203,8 @@ func validateFilterBounds(filters SearchFilters) (from, to time.Time, hasFrom, h
 }
 
 func validateSortAndFacets(req *SearchRequest, limits config.SearchLimits) error {
-	if _, _, err := normalizeSortFields(req.Sort); err != nil {
+	var sortBuf [maxSortFields]SortField
+	if _, _, err := normalizeSortFieldsInto(sortBuf[:0], req.Sort); err != nil {
 		return err
 	}
 	maxFacets := min(limits.MaxFacetBuckets, maxFacetFields)
@@ -438,7 +439,7 @@ func (b *Builder) buildAggregations(req *SearchRequest) map[string]any {
 	aggs := make(map[string]any, aggCap)
 
 	facetSize := min(b.limits.MaxFacetBuckets, config.DefaultSearchMaxFacetBuckets)
-	for _, facet := range sortedStringsView(req.Facets) {
+	for _, facet := range req.Facets {
 		spec, ok := allowedFacets[facet]
 		if !ok {
 			continue
@@ -473,15 +474,15 @@ func (b *Builder) buildAggregations(req *SearchRequest) map[string]any {
 	return aggs
 }
 
-func normalizeSortFields(sortReq []SortField) (normalized []SortField, hasTimestamp bool, err error) {
+func normalizeSortFieldsInto(dst, sortReq []SortField) (normalized []SortField, hasTimestamp bool, err error) {
 	if len(sortReq) > maxSortFields {
 		return nil, false, fmt.Errorf("%w: sort fields count %d exceeds maximum %d",
 			domain.ErrInvalidQuery, len(sortReq), maxSortFields)
 	}
 	if len(sortReq) == 0 {
-		return nil, false, nil
+		return dst[:0], false, nil
 	}
-	normalized = make([]SortField, 0, len(sortReq))
+	normalized = slices.Grow(dst[:0], len(sortReq))
 	for _, s := range sortReq {
 		var field string
 		switch strings.TrimSpace(s.Field) {
@@ -515,15 +516,13 @@ func buildSortDSL(sortReq []SortField) []map[string]any {
 	}
 
 	var stackBuf [sortStackCap]SortField
-	normalizedSort := slices.Grow(stackBuf[:0], len(sortReq)+2)
-	parsed, hasTimestampSort, err := normalizeSortFields(sortReq)
+	normalizedSort, hasTimestampSort, err := normalizeSortFieldsInto(stackBuf[:0], sortReq)
 	if err != nil {
 		return []map[string]any{
 			{esFieldTimestamp: map[string]any{"order": sortOrderDesc}},
 			{esFieldEventID: map[string]any{"order": sortOrderAsc}},
 		}
 	}
-	normalizedSort = append(normalizedSort, parsed...)
 
 	if !hasTimestampSort {
 		normalizedSort = append(normalizedSort, SortField{Field: esFieldTimestamp, Order: sortOrderDesc})
@@ -679,5 +678,10 @@ func (b *Builder) buildQueryJSONNormalized(
 }
 
 func parseISO8601(s string) (time.Time, error) {
+	if len(s) >= 20 && s[len(s)-1] == 'Z' {
+		if t, err := domain.ParseUTCTime(s); err == nil {
+			return t, nil
+		}
+	}
 	return time.Parse(time.RFC3339Nano, s)
 }

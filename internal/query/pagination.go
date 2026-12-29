@@ -28,6 +28,11 @@ const (
 	cursorSigMaxEncodedLen = 48
 )
 
+var cursorUnmarshalOpts = jsonv2.JoinOptions(
+	platform.PreserveJSONNumbers(),
+	jsonv2.RejectUnknownMembers(true),
+)
+
 type CursorPayload struct {
 	Filters     *SearchFilters `json:"filters,omitempty"`
 	Timeline    *TimelineSpec  `json:"timeline,omitempty"`
@@ -74,7 +79,8 @@ func appendBoolByte(buf []byte, v bool) []byte {
 }
 
 func appendFingerprintSort(buf []byte, sortReq []SortField) []byte {
-	normSort, _, err := normalizeSortFields(sortReq)
+	var sortBuf [maxSortFields]SortField
+	normSort, _, err := normalizeSortFieldsInto(sortBuf[:0], sortReq)
 	if err != nil {
 		buf = binary.AppendUvarint(buf, uint64(len(sortReq)))
 		for _, s := range sortReq {
@@ -172,6 +178,9 @@ func (c *CursorCodec) computeHMAC(dst *[sha256.Size]byte, data []byte) []byte {
 }
 
 func (c *CursorCodec) verifyHMAC(givenSig, data []byte) bool {
+	if len(givenSig) != sha256.Size {
+		return false
+	}
 	var expectedBuf [sha256.Size]byte
 	var equal bool
 	secret.Do(func() {
@@ -222,18 +231,25 @@ func splitCursorToken(tokenStr string) (encodedPayload, encodedSig string, ok bo
 	return encodedPayload, encodedSig, true
 }
 
-func decodeBase64URLInto(dst []byte, s string) ([]byte, error) {
+func decodeBase64URL(s string) ([]byte, error) {
 	enc := base64.RawURLEncoding
 	if strings.ContainsRune(s, '=') {
 		enc = base64.URLEncoding
 	}
-	maxLen := enc.DecodedLen(len(s))
-	dst = slices.Grow(dst[:0], maxLen)[:maxLen]
+	dst := make([]byte, enc.DecodedLen(len(s)))
 	n, err := enc.Decode(dst, []byte(s))
 	if err != nil {
 		return nil, err
 	}
 	return dst[:n], nil
+}
+
+func decodeCursorPayloadStrict(payloadJSON []byte) (*CursorPayload, error) {
+	payload := new(CursorPayload)
+	if err := jsonv2.Unmarshal(payloadJSON, payload, cursorUnmarshalOpts); err != nil {
+		return nil, domain.ErrCursorInvalid
+	}
+	return payload, nil
 }
 
 func decodeCursorSig(dst *[sha256.Size + 4]byte, encodedSig string) ([]byte, error) {
@@ -263,7 +279,7 @@ func (c *CursorCodec) verifySignedCursorPayload(encodedPayload, encodedSig strin
 		return nil, domain.ErrCursorInvalid
 	}
 
-	payloadJSON, err := decodeBase64URLInto(nil, encodedPayload)
+	payloadJSON, err := decodeBase64URL(encodedPayload)
 	if err != nil {
 		return nil, domain.ErrCursorInvalid
 	}
@@ -272,22 +288,14 @@ func (c *CursorCodec) verifySignedCursorPayload(encodedPayload, encodedSig strin
 		return nil, domain.ErrCursorInvalid
 	}
 
-	payload := new(CursorPayload)
-	if uErr := jsonv2.Unmarshal(
-		payloadJSON,
-		payload,
-		platform.PreserveJSONNumbers(),
-		jsonv2.RejectUnknownMembers(true),
-	); uErr != nil {
-		return nil, domain.ErrCursorInvalid
-	}
-	return payload, nil
+	return decodeCursorPayloadStrict(payloadJSON)
 }
 
-func (c *CursorCodec) VerifyCursor(
+func (c *CursorCodec) verifyCursorAt(
 	tokenStr string,
 	authenticatedSubject string,
 	currentScopeHash string,
+	nowUnix int64,
 	expectedQueryHash ...string,
 ) (*CursorPayload, error) {
 	tokenStr = strings.TrimSpace(tokenStr)
@@ -305,7 +313,7 @@ func (c *CursorCodec) VerifyCursor(
 		return nil, err
 	}
 
-	if time.Now().Unix() > payload.ExpiresAt {
+	if nowUnix > payload.ExpiresAt {
 		return nil, domain.ErrCursorExpired
 	}
 
@@ -322,6 +330,15 @@ func (c *CursorCodec) VerifyCursor(
 	}
 
 	return payload, nil
+}
+
+func (c *CursorCodec) VerifyCursor(
+	tokenStr string,
+	authenticatedSubject string,
+	currentScopeHash string,
+	expectedQueryHash ...string,
+) (*CursorPayload, error) {
+	return c.verifyCursorAt(tokenStr, authenticatedSubject, currentScopeHash, time.Now().Unix(), expectedQueryHash...)
 }
 
 func (c *CursorCodec) VerifyCursorForClose(tokenStr, expectedSubject string) (string, error) {

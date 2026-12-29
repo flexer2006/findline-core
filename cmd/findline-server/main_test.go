@@ -175,39 +175,14 @@ func TestRunContext(t *testing.T) {
 }
 
 func TestRun(t *testing.T) {
-	tests := [...]struct {
-		envVars      map[string]string
-		name         string
-		errSubstring string
-		wantErr      bool
-	}{
-		{
-			name:         "InvalidPort_FailsStart",
-			errSubstring: "application failed to start",
-			envVars: map[string]string{
-				testEnvPort: testInvalidPort,
-			},
-			wantErr: true,
-		},
+	t.Setenv(testEnvCursorHMACKey, newEphemeralTestKey(t))
+	t.Setenv(testEnvPort, testInvalidPort)
+	err := run()
+	if err == nil {
+		t.Fatal("expected error, got nil")
 	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv(testEnvCursorHMACKey, newEphemeralTestKey(t))
-			for k, v := range tc.envVars {
-				t.Setenv(k, v)
-			}
-			err := run()
-			if tc.wantErr && err == nil {
-				t.Fatalf("expected error, got nil")
-			}
-			if !tc.wantErr && err != nil {
-				t.Fatalf("unexpected error: %v", err)
-			}
-			if tc.errSubstring != "" && (err == nil || !strings.Contains(err.Error(), tc.errSubstring)) {
-				t.Errorf("error %v does not contain %q", err, tc.errSubstring)
-			}
-		})
+	if !strings.Contains(err.Error(), "application failed to start") {
+		t.Errorf("error %v does not contain %q", err, "application failed to start")
 	}
 }
 

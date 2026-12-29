@@ -143,20 +143,26 @@ func containsASCIIFold(s, substr string) bool {
 	return false
 }
 
+const minSensitiveKeyLen = 3
+
+var sensitiveKeySubstrings = [...]string{
+	"token",
+	"secret",
+	"password",
+	"authorization",
+	"api_key",
+	"apikey",
+	"credential",
+	"cookie",
+	"payload",
+	"body",
+	"signature",
+	"dsn",
+}
+
 func isSensitiveKey(key string) bool {
-	sensitiveKeySubstrings := [...]string{
-		"token",
-		"secret",
-		"password",
-		"authorization",
-		"api_key",
-		"apikey",
-		"credential",
-		"cookie",
-		"payload",
-		"body",
-		"signature",
-		"dsn",
+	if len(key) < minSensitiveKeyLen {
+		return false
 	}
 	for _, sub := range sensitiveKeySubstrings {
 		if containsASCIIFold(key, sub) {

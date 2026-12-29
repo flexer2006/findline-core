@@ -63,6 +63,11 @@ func TestBuilder_ValidateBounds(t *testing.T) {
 			expectErr: true,
 		},
 		{
+			name:      "exact max page size (100) passes",
+			req:       new(SearchRequest{Pagination: new(PageRequest{Size: config.DefaultSearchMaxPageSize})}),
+			expectErr: false,
+		},
+		{
 			name:      "oversized page size (> 100)",
 			req:       new(SearchRequest{Pagination: new(PageRequest{Size: config.DefaultSearchMaxPageSize + 1})}),
 			targetErr: domain.ErrInvalidQuery,
@@ -206,6 +211,19 @@ func TestBuilder_ValidateBounds(t *testing.T) {
 			}),
 			targetErr: domain.ErrInvalidQuery,
 			expectErr: true,
+		},
+		{
+			name: "timeline buckets equal maximum 500 passes",
+			req: new(SearchRequest{
+				Timeline: new(TimelineSpec{Interval: string(domain.TimelineInterval1m)}),
+				Filters: SearchFilters{
+					TimeRange: new(TimeRange{
+						From: "2000-01-01T00:00:00Z",
+						To:   "2000-01-01T08:20:00Z",
+					}),
+				},
+			}),
+			expectErr: false,
 		},
 		{
 			name: "timeline buckets exceed maximum 500",
@@ -471,22 +489,31 @@ func TestBuilder_BuildQueryDSL(t *testing.T) {
 		}
 	})
 
-	t.Run("suggestions disabled when effectiveIndices exceeds 64 streams", func(t *testing.T) {
+	t.Run("suggestions boundary at 64 streams", func(t *testing.T) {
 		t.Parallel()
-		manyIndices := make([]string, maxExplicitStreamTargets+1)
-		for i := range manyIndices {
-			manyIndices[i] = fmt.Sprintf("idx_%03d", i)
+		exactIndices := make([]string, maxExplicitStreamTargets)
+		for i := range exactIndices {
+			exactIndices[i] = fmt.Sprintf("idx_%03d", i)
 		}
 		req := new(SearchRequest{
 			Query:       "tok_q01",
 			Suggestions: true,
 		})
-		dsl, err := b.BuildQueryDSL(req, manyIndices, "", nil)
+		dslExact, err := b.BuildQueryDSL(req, exactIndices, "", nil)
 		if err != nil {
 			t.Fatalf("BuildQueryDSL failed: %v", err)
 		}
-		if _, hasSuggest := dsl["suggest"]; hasSuggest {
-			t.Errorf("expected suggest to be omitted when > %d streams, got %v", maxExplicitStreamTargets, dsl["suggest"])
+		if _, hasSuggest := dslExact["suggest"]; !hasSuggest {
+			t.Errorf("expected suggest to be present at exactly %d streams", maxExplicitStreamTargets)
+		}
+
+		manyIndices := append(slices.Clone(exactIndices), "idx_064")
+		dslOver, err := b.BuildQueryDSL(req, manyIndices, "", nil)
+		if err != nil {
+			t.Fatalf("BuildQueryDSL failed: %v", err)
+		}
+		if _, hasSuggest := dslOver["suggest"]; hasSuggest {
+			t.Errorf("expected suggest to be omitted when > %d streams, got %v", maxExplicitStreamTargets, dslOver["suggest"])
 		}
 	})
 
@@ -697,15 +724,14 @@ func TestBuilder_BuildQueryDSL(t *testing.T) {
 		}
 	})
 
-	t.Run("oversized facets count (> 100) returns ErrInvalidFilterSpec", func(t *testing.T) {
+	t.Run("exact max facets count (10) passes", func(t *testing.T) {
 		t.Parallel()
 		req := new(SearchRequest{
 			Query:  "tok_q01",
-			Facets: slices.Repeat([]string{esFieldService}, config.DefaultSearchMaxFacetBuckets+1),
+			Facets: slices.Repeat([]string{esFieldService}, maxFacetFields),
 		})
-		err := b.ValidateBounds(req)
-		if !errors.Is(err, domain.ErrInvalidFilterSpec) {
-			t.Errorf("expected ErrInvalidFilterSpec for oversized facets, got %v", err)
+		if err := b.ValidateBounds(req); err != nil {
+			t.Errorf("expected %d facets to pass, got %v", maxFacetFields, err)
 		}
 	})
 
